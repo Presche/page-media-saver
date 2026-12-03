@@ -1,0 +1,47 @@
+name: Build iPhone preview
+
+on:
+  push:
+    branches: [ios-preview]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-preview.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test media parsing
+        run: |
+          swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" \
+            ios/App/MediaLibrary.swift ios/Tests/SmokeTests.swift -o "$RUNNER_TEMP/media-checks"
+          "$RUNNER_TEMP/media-checks"
+      - name: Try a public video download
+        continue-on-error: true
+        run: |
+          "$RUNNER_TEMP/media-checks" https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4
+      - name: Compile for iPhone
+        run: |
+          xcodebuild -project ios/PageMediaSaver.xcodeproj -target PageMediaSaver \
+            -configuration Release -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/iphone-build" build
+      - name: Package the unsigned app
+        run: |
+          app="$RUNNER_TEMP/iphone-build/PageMediaSaver.app"
+          test -x "$app/PageMediaSaver"
+          plutil -lint "$app/Info.plist"
+          mkdir -p "$RUNNER_TEMP/iphone-package/Payload"
+          cp -R "$app" "$RUNNER_TEMP/iphone-package/Payload/"
+          ditto -c -k --keepParent "$RUNNER_TEMP/iphone-package/Payload" "$RUNNER_TEMP/PageMediaSaver-iPhone.ipa"
+          unzip -t "$RUNNER_TEMP/PageMediaSaver-iPhone.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PageMediaSaver-iPhone
+          path: ${{ runner.temp }}/PageMediaSaver-iPhone.ipa
+          if-no-files-found: error
+          retention-days: 30
