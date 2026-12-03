@@ -22,7 +22,7 @@
       <nav class="topnav">
         <a href="#sources"><span class="zh">添加素材</span><span class="en" lang="en">Add media</span></a>
         <a href="#assets"><span class="zh">素材列表</span><span class="en" lang="en">Collection</span></a>
-        <a href="#preferences"><span class="zh">导出设置</span><span class="en" lang="en">Export settings</span></a>
+        <a href="#preferences"><span class="zh">下载选项</span><span class="en" lang="en">Download options</span></a>
       </nav>
       <button type="button" class="language" id="language" lang="en">English</button>
     </div>
@@ -201,20 +201,20 @@
           <p><span class="zh">查找链接后，可在这里筛选、预览和下载。</span><span class="en" lang="en">Scan a link to filter, preview and download its media here.</span></p>
         </div>
       </section>
-      <details class="settings-panel" id="preferences" open>
-        <summary class="panel-heading"><span class="panel-icon settings-icon" aria-hidden="true"></span><h2 id="prefs-title"><span class="zh">筛选与导出</span><span class="en" lang="en">Filter &amp; export</span></h2></summary>
+      <details class="settings-panel" id="preferences">
+        <summary class="panel-heading"><span class="panel-icon settings-icon" aria-hidden="true"></span><h2 id="prefs-title"><span class="zh">下载选项</span><span class="en" lang="en">Download options</span></h2></summary>
         <div class="settings-body">
-          <fieldset><legend><span class="zh">图片尺寸</span><span class="en" lang="en">Image dimensions</span></legend>
+          <fieldset><legend><span class="zh">图片筛选与格式</span><span class="en" lang="en">Image filters and format</span></legend>
             <div class="dimensions">
               <label for="min-width"><span class="zh">最小宽度</span><span class="en" lang="en">Min width</span><span class="number-field"><input id="min-width" type="number" inputmode="numeric" min="0" step="1" placeholder="0"><span aria-hidden="true">px</span></span></label>
               <label for="min-height"><span class="zh">最小高度</span><span class="en" lang="en">Min height</span><span class="number-field"><input id="min-height" type="number" inputmode="numeric" min="0" step="1" placeholder="0"><span aria-hidden="true">px</span></span></label>
             </div>
             <p id="dimension-status" class="hint" role="status"></p>
-          </fieldset>
-          <fieldset><legend><span class="zh">导出设置</span><span class="en" lang="en">Export settings</span></legend>
             <label for="image-format"><span class="zh">图片格式</span><span class="en" lang="en">Image format</span></label>
             <select id="image-format"><option value="original" data-text="originalImage">原格式</option><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select>
-            <label for="name-template"><span class="zh">文件名模板</span><span class="en" lang="en">Filename template</span></label>
+          </fieldset>
+          <fieldset><legend><span class="zh">文件命名与归档</span><span class="en" lang="en">Naming and folders</span></legend>
+            <label for="name-template"><span class="zh">文件名规则</span><span class="en" lang="en">Filename pattern</span></label>
             <input id="name-template" type="text" value="{name}" maxlength="180" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="tokens-help name-preview">
             <details id="tokens-help" class="template-tokens"><summary><span class="zh">可用命名字段</span><span class="en" lang="en">Available fields</span></summary>
               <p><code>{name}</code> <span class="zh">名称</span><span class="en" lang="en">Title</span> · <code>{site}</code> <span class="zh">来源</span><span class="en" lang="en">Site</span> · <code>{index}</code> <span class="zh">序号</span><span class="en" lang="en">Number</span> · <code>{type}</code> <span class="zh">类型</span><span class="en" lang="en">Type</span> · <code>{date}</code> <span class="zh">日期</span><span class="en" lang="en">Date</span></p></details>

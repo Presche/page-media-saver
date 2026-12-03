@@ -544,6 +544,12 @@ def media_mime(url, response, suffix="", kind="", *, attachment=""):
     return None
 
 
+def unexpected_media(response, kind):
+    mime = content_type(response)
+    detail = {"expected": kind, "received": mime} if re.fullmatch(r"[a-z0-9.+-]{1,40}/[a-z0-9.+-]{1,64}", mime) else None
+    return AppError("unsupported_media", 422, detail)
+
+
 def copy_bounded(response, destination, limit, deadline=None, progress=None, *, offset=0):
     expected = response.length
     if expected is not None and expected > limit:
@@ -630,6 +636,19 @@ class Media:
     origin_page: str = ""
     automatic: bool = False
     subtitle_urls: tuple = ()
+    embedded_subtitle: "Media | None" = None
+
+    def subtitle_format(self):
+        return self.suffix if self.suffix in {"mp4", "mkv", "webm"} else "mkv"
+
+    def subtitle_stem(self):
+        return clean_filename(self.label, "", self.kind) if self.label else filename(self.url, "", self.kind)
+
+    def display_format(self):
+        data = self.format_data()
+        if self.kind == "video":
+            data.update(subtitleFormat=self.subtitle_format().upper(), subtitleStem=self.subtitle_stem())
+        return data
 
     def format_data(self):
         hls = len(self.tracks) == 1 and self.tracks[0].mode == "hls" and not self.extract_audio
@@ -659,8 +678,8 @@ class Media:
             "platform": self.platform,
             "preview": self.kind == "image" or bool(self.poster),
             "previewThumbnail": self.kind == "image" and bool(self.poster) and self.poster != self.url,
-            **self.format_data(),
-            "variants": [option.format_data() for option in (self, *self.variants)] if self.variants else [],
+            **self.display_format(),
+            "variants": [option.display_format() for option in (self, *self.variants)] if self.variants else [],
         }
 
     def select_format(self, index):
@@ -682,6 +701,18 @@ def display_items(items):
             card["posterImageId"] = image_ids[item.poster]
         cards.append(card)
     return cards
+
+
+def select_download(items, index, variant, subtitle_index=None):
+    selected = items[index].select_format(variant)
+    if subtitle_index is None:
+        return selected
+    if (selected.kind != "video" or type(subtitle_index) is not int or not 0 <= subtitle_index < len(items)):
+        raise AppError("invalid_selection")
+    subtitle = items[subtitle_index]
+    if subtitle.kind != "subtitle" or subtitle.url not in selected.subtitle_urls:
+        raise AppError("invalid_selection")
+    return replace(selected, embedded_subtitle=subtitle)
 
 
 def wikimedia_article(url):
@@ -1669,6 +1700,8 @@ class PreparedDownloads:
                 job.transfer.check()
                 if fresh is None:
                     raise
+                if job.item.embedded_subtitle:
+                    fresh = replace(fresh, embedded_subtitle=job.item.embedded_subtitle)
                 media = context.enter_context(media_file(fresh, FILE_LIMIT, transfer=job.transfer))
             job.transfer.check()
             with self.lock:
@@ -1914,7 +1947,7 @@ def track_mime(final, response, track):
     if track.kind == "audio":
         mime = {"video/webm": "audio/webm", "video/mp4": "audio/mp4", "application/mp4": "audio/mp4"}.get(mime, mime)
     if not mime or MEDIA_TYPES[mime][0] != track.kind:
-        raise AppError("unsupported_media", 422)
+        raise unexpected_media(response, track.kind)
     return mime
 
 
@@ -2041,6 +2074,10 @@ DEMUXERS = {"mp4": "mov", "m4v": "mov", "mov": "mov", "m4a": "mov", "mkv": "matr
             "webm": "matroska", "aac": "aac", "ts": "mpegts", "mp3": "mp3", "flac": "flac",
             "ogg": "ogg", "opus": "ogg", "wav": "wav", "mpeg": "mpeg", "ogv": "ogg",
             "flv": "flv", "avi": "avi"}
+SUBTITLE_DEMUXERS = {"text/vtt": "webvtt", "application/x-subrip": "srt"}
+SUBTITLE_CODECS = {"mp4": "mov_text", "mkv": "srt", "webm": "webvtt"}
+SUBTITLE_CUE = re.compile(rb"(?m)^[ \t]*(?:\d{1,7}:)?\d{1,2}:\d{2}[.,]\d{1,3}[ \t]*-->[ \t]*"
+                          rb"(?:\d{1,7}:)?\d{1,2}:\d{2}[.,]\d{1,3}")
 
 
 def ffmpeg_executable():
@@ -2117,6 +2154,17 @@ def run_ffmpeg(command, timeout, transfer):
                 process.kill()
 
 
+def mux_subtitle_source(subtitle, path, limit, transfer):
+    # Reject an empty or mistyped subtitle before spending time on the video.
+    with media_file(subtitle, limit, transfer=transfer) as (_, mime, size, stream):
+        demuxer = SUBTITLE_DEMUXERS.get(mime)
+        content = stream.read()
+        if not demuxer or not SUBTITLE_CUE.search(content.replace(b"\r", b"\n")):
+            raise AppError("subtitle_merge_failed", 422)
+        path.write_bytes(content)
+    return demuxer, size
+
+
 @contextmanager
 def processed_media(item, limit, transfer=None):
     executable = ffmpeg_executable()
@@ -2125,28 +2173,61 @@ def processed_media(item, limit, transfer=None):
     if transfer:
         transfer.set_stage("downloading")
     deadline = time.monotonic() + MEDIA_TIME_LIMIT
-    with TemporaryDirectory(prefix="page-media-") as folder:
+    with TemporaryDirectory(prefix="page-media-") as folder, ExitStack() as inputs:
         root = Path(folder)
         command = [executable, "-nostdin", "-v", "error"]
+        subtitle = item.embedded_subtitle
+        suffix = item.subtitle_format() if subtitle else item.suffix
+        source_limit = limit
+        if subtitle:
+            caption_path = root / "subtitle"
+            caption_demuxer, caption_size = mux_subtitle_source(subtitle, caption_path, limit, transfer)
+            source_limit -= caption_size
+            if source_limit <= 0:
+                raise AppError("too_large", 413, limit // MIB)
         paths = [root / f"track-{index}" for index in range(len(item.tracks))]
-        suffixes = download_tracks(item.tracks, paths, limit, deadline, transfer, item)
-        for path, suffix in zip(paths, suffixes):
-            command.extend(["-threads", "2", "-f", DEMUXERS[suffix],
+        if paths:
+            source_paths = paths
+            suffixes = download_tracks(item.tracks, paths, source_limit, deadline, transfer, item)
+        else:
+            # Reuse the direct file loader so attachment types and byte limits are still verified.
+            source_item = replace(item, embedded_subtitle=None)
+            name, _, _, file = inputs.enter_context(
+                open_media_file(source_item, source_limit, False, transfer, False, named=True)
+            )
+            source_paths = [Path(file.name)]
+            suffixes = [extension(name)]
+        for path, source_suffix in zip(source_paths, suffixes):
+            if source_suffix not in DEMUXERS:
+                raise AppError("unsupported_media", 422)
+            command.extend(["-threads", "2", "-f", DEMUXERS[source_suffix],
                             "-protocol_whitelist", "file,pipe", "-i", str(path)])
-        output = root / f"media.{item.suffix}"
+        if subtitle:
+            command.extend(["-f", caption_demuxer, "-protocol_whitelist", "file,pipe", "-i", str(caption_path)])
+        output = root / f"media.{suffix}"
         if item.extract_audio:
             command.extend(["-map", "0:a:0", "-vn", "-map_chapters", "-1"])
             stage, failure = "extractingAudio", "audio_extract_failed"
         else:
-            audio_stream = "1:a:0" if len(item.tracks) > 1 else "0:a:0?"
+            # Split tracks have one chosen audio input. A direct video can already contain several.
+            audio_stream = "1:a:0" if len(item.tracks) > 1 else "0:a?" if subtitle else "0:a:0?"
             command.extend(["-map", "0:v:0", "-map", audio_stream])
             stage, failure = ("transcoding", "transcode_failed") if item.transcode else ("merging", "merge_failed")
+        if subtitle:
+            command.extend(["-map", f"{len(source_paths)}:s:0"])
+            stage, failure = "embeddingSubtitles", "subtitle_merge_failed"
         if item.transcode:
             command.extend(["-filter_threads", "1", "-vf", f"scale=-2:{item.height}",
                             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads:v", "2",
                             "-preset", "veryfast", "-crf", "20", "-c:a", "aac"])
         else:
             command.extend(["-c", "copy"])
+        if subtitle:
+            language = subtitle.language if re.fullmatch(r"[A-Za-z0-9-]{1,40}", subtitle.language) else ""
+            command.extend(["-c:s", SUBTITLE_CODECS[suffix], "-disposition:s:0", "default"])
+            if language:
+                command.extend(["-metadata:s:s:0", "language=" + language,
+                                "-metadata:s:s:0", "handler_name=" + language])
         command.extend(["-fs", str(limit + 1), str(output)])
         if transfer:
             transfer.set_stage(stage)
@@ -2161,10 +2242,16 @@ def processed_media(item, limit, transfer=None):
             raise AppError("empty_media", 422)
         if size > limit:
             raise AppError("too_large", 413, limit // MIB)
+        inputs.close()
         for path in paths:
             path.unlink()
-        mime = MIME_BY_EXTENSION[item.suffix]
-        name = clean_filename(item.label, item.suffix, item.kind) if item.label else filename(item.url, item.suffix, item.kind)
+        if subtitle:
+            caption_path.unlink()
+        mime = MIME_BY_EXTENSION[suffix]
+        name = clean_filename(item.label, suffix, item.kind) if item.label else filename(item.url, suffix, item.kind)
+        if subtitle:
+            tag = " - captions" + (f"-{language}" if language else "")
+            name = clean_filename(item.subtitle_stem()[:60-len(tag)] + tag, suffix, item.kind)
         with output.open("rb") as file:
             yield name, mime, size, file
 
@@ -2185,8 +2272,8 @@ def disk_full(error):
 
 
 @contextmanager
-def download_buffer(item, transfer):
-    if item.kind == "video" and isinstance(transfer, PreparedTransfer):
+def download_buffer(item, transfer, *, named=False):
+    if named or (item.kind == "video" and isinstance(transfer, PreparedTransfer)):
         # A normal file can be reopened by FFmpeg while the cache serves previews on Windows.
         with TemporaryDirectory(prefix="page-media-video-") as folder:
             with (Path(folder) / "source").open("w+b") as file:
@@ -2197,13 +2284,13 @@ def download_buffer(item, transfer):
 
 
 @contextmanager
-def open_media_file(item, limit, preview, transfer, stream):
+def open_media_file(item, limit, preview, transfer, stream, *, named=False):
     if item.kind == "subtitle":
         limit = min(limit, 8 * MIB)
     source = item.poster if preview and item.kind != "image" else item.url
     if not source:
         raise AppError("no_preview", 404)
-    if not preview and (len(item.tracks) > 1 or item.transcode or item.extract_audio):
+    if not preview and (len(item.tracks) > 1 or item.transcode or item.extract_audio or item.embedded_subtitle):
         with processed_media(item, limit, transfer) as result:
             yield result
         return
@@ -2213,13 +2300,13 @@ def open_media_file(item, limit, preview, transfer, stream):
     track = item.tracks[0] if item.tracks and not preview else None
     deadline = time.monotonic() + (45 if preview else MEDIA_TIME_LIMIT)
     if track and track.mode != "file":
-        with download_buffer(item, transfer) as file:
+        with download_buffer(item, transfer, named=named) as file:
             suffix, mime, size = copy_track(track, file, limit, deadline, progress, transfer, item)
             name = clean_filename(item.label, suffix, item.kind) if item.label else filename(item.url, suffix, item.kind)
             file.seek(0)
             yield name, mime, size, file
         return
-    with download_buffer(item, transfer) as file:
+    with download_buffer(item, transfer, named=named) as file:
         with fetch_media(track.url if track else source, track.headers if track else item.headers,
                          deadline, progress, direct_track=bool(track)) as (final, response):
             attachment = "" if track or preview else attachment_filename(response)
@@ -2228,8 +2315,9 @@ def open_media_file(item, limit, preview, transfer, stream):
                 suffix = "jpg" if track.suffix == "jpeg" else track.suffix
             else:
                 mime = media_mime(final, response, "" if preview else item.suffix, item.kind, attachment=attachment)
-                if not mime or MEDIA_TYPES[mime][0] != ("image" if preview else item.kind):
-                    raise AppError("unsupported_media", 422)
+                expected = "image" if preview else item.kind
+                if not mime or MEDIA_TYPES[mime][0] != expected:
+                    raise unexpected_media(response, expected)
                 suffix = MEDIA_TYPES[mime][1]
             if attachment:
                 name = clean_filename(PurePosixPath(attachment).stem, suffix, item.kind)
@@ -2620,7 +2708,9 @@ class MediaHandler(BaseHTTPRequestHandler):
             index, variant = int(prepare[2]), data.get("format", 0)
             if index >= len(items) or type(variant) is not int:
                 raise AppError("invalid_selection")
-            key = self.server.prepared.start(items[index].select_format(variant), (prepare[1], index, variant))
+            subtitle = data.get("subtitle")
+            selection = select_download(items, index, variant, subtitle)
+            key = self.server.prepared.start(selection, (prepare[1], index, variant, subtitle))
             self.json_response({"ticket": f"/api/prepared/{key}"}, 202)
             return
         release = re.fullmatch(r"/api/prepared/([\w-]{22})", path)
@@ -2645,7 +2735,7 @@ class MediaHandler(BaseHTTPRequestHandler):
                 options = {
                     "maxBatch": MAX_BATCH, "ffmpeg": bool(ffmpeg_executable()),
                     "version": APP_VERSION, "folderProgress": True, "preparedDownloads": True, "sharedPreparations": True,
-                    "audioTracks": True, "clipExport": True,
+                    "audioTracks": True, "clipExport": True, "embeddedSubtitles": True,
                     "networkRoute": "proxy" if configured_proxy() else "direct",
                 }
                 if data.get("stream") is True:
@@ -2672,7 +2762,7 @@ class MediaHandler(BaseHTTPRequestHandler):
                 "host": urlsplit(final).hostname,
                 "total": total,
                 "items": display_items(items),
-                "maxBatch": MAX_BATCH,
+                "maxBatch": MAX_BATCH, "embeddedSubtitles": True,
             })
             return
         match = re.fullmatch(r"/api/archive/([\w-]{22})", path)
@@ -2686,9 +2776,13 @@ class MediaHandler(BaseHTTPRequestHandler):
         ):
             raise AppError("invalid_selection")
         formats = data.get("formats", {})
-        if not isinstance(formats, dict) or formats.keys() - {str(index) for index in indices}:
+        subtitles = data.get("subtitles", {})
+        selected_keys = {str(index) for index in indices}
+        if (not isinstance(formats, dict) or formats.keys() - selected_keys
+                or not isinstance(subtitles, dict) or subtitles.keys() - selected_keys):
             raise AppError("invalid_selection")
-        choices = [items[index].select_format(formats.get(str(index), 0)) for index in dict.fromkeys(indices)]
+        choices = [select_download(items, index, formats.get(str(index), 0), subtitles.get(str(index)))
+                   for index in dict.fromkeys(indices)]
         if not self.server.archives.acquire(blocking=False):
             raise AppError("busy", 503)
         try:

@@ -15,7 +15,7 @@ function node() {
     addEventListener(event, handler) { this.events[event] = handler; },
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
-    removeAttribute() {}, setAttribute() {}, querySelectorAll() { return []; },
+    click() {}, removeAttribute() {}, setAttribute() {}, querySelectorAll() { return []; },
   };
 }
 
@@ -58,7 +58,9 @@ function setup(fetch, prepareDownload) {
   vm.runInContext(app, js);
   js.prepareDownload = prepareDownload;
   function select(names, scan = "selection", quality = 0) {
-    js.items = names.map((name, id) => ({ id, name, kind: "video", variants: [{ height: 360 }, { height: 2160 }] }));
+    js.items = names.map((name, id) => ({ id, name, kind: "video", variants: [
+      { height: 360, format: "MP4" }, { height: 2160, format: "MKV" },
+    ] }));
     js.scan = scan;
     js.quality = quality;
     vm.runInContext("results = { scan, preparedDownloads: true, ffmpeg: true, maxBatch: 20, items }; selected.clear(); chosenFormats.clear(); for (const item of items) { selected.add(item.id); chosenFormats.set(item.id, quality); }", js);
@@ -187,16 +189,42 @@ test("retry uses only failed items and their original quality and folder after a
   ui.folder.queryPermission = async () => "granted";
   await ui.start(["good", "flaky"], "original", 1);
   assert.equal(ui.element("retry-folder").hidden, false);
+  const failedRow = ui.element("folder-files").children[1];
+  assert.equal(failedRow.children[0].textContent, "2160p · MKV · flaky");
   ui.select(["unrelated"], "subsequent", 0);
   await ui.element("retry-folder").events.click();
   assert.equal(ui.element("retry-folder").hidden, false);
   failing = false;
   await ui.element("retry-folder").events.click();
+  assert.equal(failedRow.children[0].textContent, "2160p · MKV · flaky");
+  assert.equal(failedRow.children[1].dataset.message, "folderFileSaved");
   assert.deepEqual(requests, ["/api/file/original/0?format=1", ...Array(3).fill("/api/file/original/1?format=1")]);
   assert.equal(pickCount, 1);
   assert.deepEqual([...ui.files.keys()].sort(), ["0.mp4", "1.mp4"]);
   assert.equal(ui.element("retry-folder").hidden, true);
   assert.deepEqual(JSON.parse(ui.element("folder-status").dataset.arguments), [1, 2]);
+});
+
+test("browser rows retain the requested format through readiness and failure", async () => {
+  const requests = [];
+  let resume;
+  const pending = new Promise(resolve => { resume = resolve; });
+  const ui = setup(async () => { assert.fail("Browser transfers use the prepared link"); }, async path => {
+    requests.push(path);
+    await pending;
+    if (path.includes("/1?")) throw {error: "unsupported_media"};
+    return {...readyTicket("/api/download/file.mkv"), name: "file.mkv"};
+  });
+  ui.select(["ready", "failed"], "original", 1);
+  ui.element("download-selected").events.click();
+  const [ready, failed] = ui.element("browser-downloads").children;
+  ui.select(["unrelated"], "subsequent", 0);
+  resume();
+  await waitFor(() => ready.children[1].dataset.message === "nativeReady"
+    && failed.children[1].dataset.message === "unsupported_media");
+  assert.deepEqual(requests, ["/api/file/original/0?format=1", "/api/file/original/1?format=1"]);
+  assert.equal(ready.children[0], "2160p · MKV · ready · ");
+  assert.equal(failed.children[0], "2160p · MKV · failed · ");
 });
 
 test("revoked folder permissions allow re-selecting on retry and cancelling the picker keeps failures retryable", async () => {

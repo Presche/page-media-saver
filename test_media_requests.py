@@ -68,6 +68,23 @@ class MediaRequestTests(unittest.TestCase):
             with self.request("/api/collect", {"urls": ["https://example.test/download"]}) as response:
                 self.assertEqual(json.load(response)["items"], [])
 
+    def test_preparing_a_video_reports_that_the_source_sent_a_web_page(self):
+        url = "https://example.test/video.mp4"
+        item = app.Media(url, "video", suffix="mp4", tracks=(app.Track(url, "video", "mp4", "file", (), ()),))
+        key = self.server.scans.put([item])
+
+        def origin(connection):
+            connection.sock = test_app.MemorySocket(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 0\r\n\r\n"
+            )
+
+        with patch.object(app.OriginConnection, "connect", origin):
+            with self.request(f"/api/prepare/{key}/0", {"format": 0}) as response:
+                ticket = json.load(response)["ticket"]
+            self.assertEqual(self.wait_prepared(ticket), {
+                "error": "unsupported_media", "detail": {"expected": "video", "received": "text/html"},
+            })
+
     def test_gallery_download_uses_file_specific_representation_and_no_private_headers(self):
         page, image = "https://example.test/story", "https://example.test/image.png"
         headers = {"Referer": None, "accept": "image/png", "Origin": "https://example.test",

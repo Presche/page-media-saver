@@ -32,6 +32,14 @@ const strings = {
     imageEncode: "浏览器无法生成此图片格式。",
     measuring: "正在读取缺少的原图尺寸…",
     automaticCaption: "自动字幕",
+    originalAutomaticCaption: "原始自动字幕",
+    attachSubtitle: "合并字幕",
+    noEmbeddedSubtitle: "不合并字幕",
+    subtitleEncoder: "合并字幕需要 FFmpeg",
+    subtitleFormatUnavailable: "当前格式无法合并字幕",
+    subtitle_merge_failed: "无法合并所选字幕。可换一条字幕，或选择不合并字幕。",
+    embeddingSubtitles: "正在合并字幕…",
+    groupedTruncated: (media, subtitles) => `已列出 ${media} 个素材和 ${subtitles} 条可选视频字幕，部分结果未列出。`,
 
     clipAction: "截取片段",
     closeClip: "收起剪辑",
@@ -199,7 +207,9 @@ const strings = {
     unsupported_page: "这个地址未返回网页或支持的图片、视频文件。",
     redirect_failed: "链接重定向失败。请使用最终网页地址。",
     unsupported_encoding: "来源服务器使用了当前版本无法读取的传输编码。",
-    unsupported_media: "来源未返回所选类型的文件。请检查素材链接。",
+    unsupported_media: detail => detail?.received
+      ? `准备${t(detail.expected)}时，来源返回了${detail.received === "text/html" ? "网页" : ` ${detail.received} 响应`}。`
+      : "来源未返回所选类型的文件。请检查素材链接。",
     empty_media: "来源文件为空。",
     expired_scan: "此次查找的结果已过期。请重新查找素材。",
     too_large: limit => `文件超出了本次下载的容量上限${limit ? `（${limit} MiB）` : ""}。`,
@@ -239,6 +249,14 @@ const strings = {
     imageEncode: "Your browser cannot encode this image format.",
     measuring: "Reading missing image dimensions…",
     automaticCaption: "Automatic captions",
+    originalAutomaticCaption: "Original automatic captions",
+    attachSubtitle: "Embed subtitles",
+    noEmbeddedSubtitle: "No embedded subtitles",
+    subtitleEncoder: "Embedding subtitles requires FFmpeg",
+    subtitleFormatUnavailable: "This format cannot embed subtitles",
+    subtitle_merge_failed: "Could not embed the chosen subtitle. Choose another track or download without subtitles.",
+    embeddingSubtitles: "Embedding subtitles…",
+    groupedTruncated: (media, subtitles) => `${media} media items and ${subtitles} optional video subtitles are listed. Some results were omitted.`,
 
     clipAction: "Clip",
     closeClip: "Close editor",
@@ -406,7 +424,9 @@ const strings = {
     unsupported_page: "The address did not return a web page or a supported image or video.",
     redirect_failed: "Could not follow the link. Try using the final page address.",
     unsupported_encoding: "The source used an unsupported transfer encoding.",
-    unsupported_media: "The source did not return the selected media type. Check the media link.",
+    unsupported_media: detail => detail?.received
+      ? `Expected ${t(detail.expected).toLowerCase()}. The source returned ${detail.received === "text/html" ? "a web page" : detail.received}.`
+      : "The source did not return the selected media type. Check the media link.",
     empty_media: "The source file was empty.",
     expired_scan: "These results have expired. Find media again.",
     too_large: limit => `The file exceeded the download limit${limit ? ` (${limit} MiB)` : ""}.`,
@@ -424,6 +444,7 @@ const archiveStatus = element("archive-status");
 const filters = [...document.querySelectorAll("[data-filter]")];
 const selected = new Set();
 const chosenFormats = new Map();
+const chosenSubtitles = new Map();
 const saveArchive = element("save-archive");
 const folderButton = element("save-folder");
 const folderTransfer = element("folder-transfer");
@@ -435,7 +456,10 @@ const retryFolder = element("retry-folder");
 const downloadButton = element("download-selected");
 const canPickFolder = typeof window.showDirectoryPicker === "function";
 folderButton.hidden = !canPickFolder;
-if (globalThis.matchMedia?.("(max-width:760px)").matches) element("preferences").open = false;
+document.querySelector?.('.topnav a[href="#preferences"]')?.addEventListener("click", () => {
+  element("preferences").open = true;
+});
+if (globalThis.location?.hash === "#preferences") element("preferences").open = true;
 let language = "zh";
 let view = "all";
 let results = null;
@@ -517,10 +541,14 @@ function resetArchive() {
   if (!archiveRequest) status(archiveStatus);
 }
 
-function visibleItems() {
+function attachedSubtitleIds() {
+  return new Set(results.items.flatMap(item => item.kind === "video" ? item.subtitleIds || [] : []));
+}
+
+function visibleItems(attached = attachedSubtitleIds()) {
   const width = Number(element("min-width").value) || 0;
   const height = Number(element("min-height").value) || 0;
-  return results.items.filter(item => (view === "all" || item.kind === view)
+  return results.items.filter(item => (view === "all" ? item.kind !== "subtitle" || !attached.has(item.id) : item.kind === view)
     && ((!width && !height) || window.ImageTools.matchesSize(item, width, height)));
 }
 
@@ -587,6 +615,56 @@ function fileUrl(item, index) {
   return `/api/file/${results.scan}/${item.id}?format=${index}`;
 }
 
+function selectedSubtitle(item, index) {
+  const id = chosenSubtitles.get(item.id);
+  if (results?.embeddedSubtitles && results.ffmpeg && item.kind === "video"
+      && itemFormats(item)[index]?.subtitleFormat && item.subtitleIds?.includes(id)) return id;
+}
+
+function captionOptionLabel(track) {
+  const raw = track.language || "";
+  const tag = raw.replace(/-orig$/i, "").replace(/^([a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2})?)-[a-z]{2,3}-.+$/, "$1");
+  let name = tag || track.name;
+  if (tag && tag !== "und") {
+    try { name = new Intl.DisplayNames([language], {type: "language"}).of(tag) || tag; }
+    catch { /* Keep an unrecognized source language as supplied. */ }
+  }
+  return [name, track.automatic && t(/-orig$/i.test(raw) ? "originalAutomaticCaption" : "automaticCaption")]
+    .filter(Boolean).join(" · ");
+}
+
+function updateSubtitlePicker(picker, item) {
+  if (!picker) return;
+  const captionIds = new Set(item.subtitleIds || []);
+  const tracks = results.items.filter(track => track.kind === "subtitle" && captionIds.has(track.id));
+  picker.hidden = !tracks.length;
+  if (picker.hidden) return;
+  const select = picker.lastElementChild;
+  const index = formatIndex(item);
+  const optionKey = !results.ffmpeg ? "subtitleEncoder" : !itemFormats(item)[index]?.subtitleFormat
+    ? "subtitleFormatUnavailable" : "noEmbeddedSubtitle";
+  const signature = `${optionKey}:${tracks.map(track => track.id).join(",")}`;
+  if (select.dataset.options !== signature) {
+    select.dataset.options = signature;
+    select.disabled = optionKey !== "noEmbeddedSubtitle";
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = t(optionKey);
+    select.replaceChildren(none);
+    if (!select.disabled) {
+      for (const track of tracks) {
+        const option = document.createElement("option");
+        option.value = String(track.id);
+        option.textContent = captionOptionLabel(track);
+        select.append(option);
+      }
+    }
+  }
+  const chosen = selectedSubtitle(item, index);
+  const value = chosen === undefined ? "" : String(chosen);
+  if (select.value !== value) select.value = value;
+}
+
 function selectedFiles() {
   return results.items.filter(item => selected.has(item.id)).map(item => {
     const index = formatIndex(item);
@@ -630,8 +708,9 @@ function renderGallery(keepCards = false, preserveEditor = false) {
     if (!preserveEditor) closeClip();
     closeAudioPreview();
   }
-  const items = visibleItems();
-  const counts = { all: results.items.length, image: 0, video: 0, audio: 0, subtitle: 0, file: 0 };
+  const attached = attachedSubtitleIds();
+  const items = visibleItems(attached);
+  const counts = { all: results.items.length - attached.size, image: 0, video: 0, audio: 0, subtitle: 0, file: 0 };
   for (const item of results.items) counts[item.kind]++;
   element("page-title").textContent = results.title || t("collection");
   for (const button of filters) {
@@ -642,9 +721,13 @@ function renderGallery(keepCards = false, preserveEditor = false) {
   const gallery = element("gallery");
   if (keepCards) {
     // New scan snapshots only append IDs. Keep existing players, buttons and focus intact.
-    const displayed = new Set([...gallery.children].map(card => Number(card.dataset.assetId)));
+    const visibleIds = new Set(items.map(item => item.id));
+    const displayed = new Map([...gallery.children].map(card => [Number(card.dataset.assetId), card]));
+    for (const [id, card] of displayed) if (!visibleIds.has(id)) card.remove();
     for (const item of items) {
-      if (!displayed.has(item.id)) gallery.append(mediaCard(item));
+      const card = displayed.get(item.id);
+      if (!card) gallery.append(mediaCard(item));
+      else if (item.kind === "video") updateSubtitlePicker(card.querySelector(".asset-subtitles"), item);
     }
   } else {
     gallery.replaceChildren(...items.map(mediaCard));
@@ -741,7 +824,10 @@ element("viewer-next").addEventListener("click", () => moveImagePreview(1));
 element("viewer-close").addEventListener("click", () => closeImageViewer(true));
 element("viewer-download").addEventListener("click", () => {
   const item = previewedImage;
-  if (item) startBrowserDownloads([{ item, url: fileUrl(item, formatIndex(item)) }]);
+  if (item) {
+    const index = formatIndex(item);
+    startBrowserDownloads([{ item, index, url: fileUrl(item, index) }]);
+  }
 });
 element("image-viewer").addEventListener("keydown", event => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -1161,7 +1247,10 @@ function mediaCard(item) {
   const save = document.createElement("button");
   save.className = "save-file";
   save.type = "button";
-  save.addEventListener("click", () => startBrowserDownloads([{ item, url: fileUrl(item, formatIndex(item)) }]));
+  save.addEventListener("click", () => {
+    const index = formatIndex(item);
+    startBrowserDownloads([{ item, index, url: fileUrl(item, index) }]);
+  });
   const formats = itemFormats(item);
   const index = formatIndex(item);
   content.append(name, host);
@@ -1196,6 +1285,24 @@ function mediaCard(item) {
     else footer.append(format);
   }
 
+  let subtitlePicker;
+  if (item.kind === "video" && results.embeddedSubtitles) {
+    subtitlePicker = document.createElement("label");
+    subtitlePicker.className = "asset-subtitles";
+    const text = document.createElement("span");
+    text.textContent = t("attachSubtitle");
+    const choice = document.createElement("select");
+    choice.className = "quality";
+    choice.addEventListener("change", () => {
+      if (choice.value) chosenSubtitles.set(item.id, Number(choice.value));
+      else chosenSubtitles.delete(item.id);
+      resetArchive();
+      updateNamePreview();
+    });
+    subtitlePicker.append(text, choice);
+    content.append(subtitlePicker);
+  }
+
   let clip;
   if (item.kind === "video" && results.clipExport) {
     clip = document.createElement("button");
@@ -1222,6 +1329,7 @@ function mediaCard(item) {
     box.dataset.canSave = String(enabled);
     if (listen) listen.disabled = !enabled;
     if (device) device.disabled = !enabled;
+    updateSubtitlePicker(subtitlePicker, item);
     save.textContent = enabled && listen ? t("saveAudio") : t(enabled ? "download" : "ffmpeg_required");
     save.disabled = !enabled;
     if (enabled) {
@@ -1300,6 +1408,7 @@ form.addEventListener("submit", async event => {
   resetArchive();
   selected.clear();
   chosenFormats.clear();
+  chosenSubtitles.clear();
   closeImageViewer(false);
   dimensionJob?.abort();
   results = null;
@@ -1404,10 +1513,13 @@ function showScanSnapshot(data) {
   } else if (!data.items.length) {
     status(scanStatus, reports.some(report => report.issues.some(issue => issue.error !== "no_media")) ? "noResultDetails" : "noResults");
   } else {
-    const needsRestart = data.sharedPreparations !== true || data.audioTracks !== true
+    const needsRestart = data.sharedPreparations !== true || data.audioTracks !== true || data.embeddedSubtitles !== true
       || data.items.some(item => !Array.isArray(item.variants));
-    const message = needsRestart ? "server_outdated" : data.total > data.items.length ? "truncated" : null;
-    status(scanStatus, message, [data.items.length, data.total], needsRestart);
+    const linkedCaptions = attachedSubtitleIds().size;
+    const message = needsRestart ? "server_outdated" : data.total > data.items.length
+      ? linkedCaptions ? "groupedTruncated" : "truncated" : null;
+    const args = linkedCaptions ? [data.items.length - linkedCaptions, linkedCaptions] : [data.items.length, data.total];
+    status(scanStatus, message, args, needsRestart);
     if (Number(element("min-width").value) > 0 || Number(element("min-height").value) > 0) refreshImageFilter(true);
   }
 }
@@ -1444,6 +1556,7 @@ downloadButton.addEventListener("click", () => {
 });
 
 const nativeProgress = {
+  embeddingSubtitles: "embeddingSubtitles",
   folderExtractingAudio: "nativeExtractingAudio",
   restartingSource: "restartingSource",
   refreshingSource: "refreshingSource",
@@ -1454,10 +1567,11 @@ const browserFiles = new Map();
 const browserQueue = [];
 let activeBrowserFiles = 0;
 
-async function prepareDownload(url, signal, report) {
+async function prepareDownload(url, signal, report, subtitle) {
   const source = new URL(url, location.href);
   const response = await request(source.pathname.replace("/api/file/", "/api/prepare/"), {
     format: Number(source.searchParams.get("format") || 0),
+    ...(Number.isInteger(subtitle) ? {subtitle} : {}),
   });
   const { ticket } = await response.json();
   let cleanup;
@@ -1502,11 +1616,20 @@ function snapshotExports(files) {
   const rules = exportSettings();
   const format = typeof selectedImageFormat === "function" ? selectedImageFormat() : "original";
   return files.map((file, index) => ({ ...file, rules, ordinal: index + 1,
+    subtitle: selectedSubtitle(file.item, file.index),
     imageFormat: file.item.kind === "image" ? format : "original" }));
 }
 
 function exportPath(file, original) {
   return file.rules ? ExportRules.output(file.rules, file.item, file.ordinal, original) : {name: original, folder: ""};
+}
+
+function downloadJobLabel({item, index, subtitle}) {
+  const format = item.kind === "video" && itemFormats(item)[index];
+  if (!format) return item.name;
+  const quality = format.height ? `${format.height}p` : "";
+  const container = Number.isInteger(subtitle) && format.subtitleFormat ? format.subtitleFormat : format.format;
+  return [quality, container, item.name].filter(Boolean).join(" · ");
 }
 
 function updateNamePreview() {
@@ -1516,9 +1639,18 @@ function updateNamePreview() {
     {name: "photo.jpg", kind: "image", host: "example.org"};
   let name = item.name;
   const converted = item.kind === "image" && typeof selectedImageFormat === "function" && selectedImageFormat();
+  const index = formatIndex(item);
+  const selectedFormat = itemFormats(item)[index];
+  const subtitleId = selectedSubtitle(item, index);
+  const caption = subtitleId === undefined ? undefined : results.items.find(track => track.id === subtitleId);
   const ext = converted && converted !== "original" ? (converted === "jpeg" ? "jpg" : converted)
-    : String(itemFormats(item)[formatIndex(item)]?.format || "").toLowerCase();
-  if (ext && ext !== "hls" && !name.toLowerCase().endsWith("." + ext)) {
+    : String((caption ? selectedFormat.subtitleFormat : selectedFormat?.format) || "").toLowerCase();
+  if (caption) {
+    const languageTag = /^[A-Za-z0-9-]{1,40}$/.test(caption.language || "") ? "-" + caption.language : "";
+    const tag = " - captions" + languageTag;
+    const stem = Array.from(selectedFormat.subtitleStem || item.name).slice(0, 60 - tag.length).join("");
+    name = stem + tag + "." + ext;
+  } else if (ext && ext !== "hls" && !name.toLowerCase().endsWith("." + ext)) {
     name = name.replace(/\.[A-Za-z0-9]{1,5}$/, "") + "." + ext;
   }
   const path = ExportRules.output(rules, item, 1, name);
@@ -1544,7 +1676,7 @@ async function prepareExport(file, signal, report) {
       return { url, name: output.name, size: output.blob.size, local: true,
         release: async () => URL.revokeObjectURL(url) };
     }
-    return await prepareDownload(file.url, signal, report);
+    return await prepareDownload(file.url, signal, report, file.subtitle);
   } catch (issue) {
     signal.throwIfAborted();
     throw {error: issue?.error || "requestError", detail: issue?.detail, retryAfter: issue?.retryAfter, stage: "prepareStage"};
@@ -1588,7 +1720,7 @@ async function saveBrowserFile(job) {
   } catch (error) {
     if (!job.controller.signal.aborted) showError(job.message, error, "saveStage");
   } finally {
-    browserFiles.delete(job.url);
+    browserFiles.delete(job.key);
     activeBrowserFiles--;
     runBrowserQueue();
   }
@@ -1613,18 +1745,19 @@ function startBrowserDownloads(files) {
     list.replaceChildren();
   }
   for (const file of snapshotExports(files)) {
-    const { item, url } = file;
-    if (browserFiles.has(url)) continue;
+    const { url } = file;
+    const key = `${url}#${file.subtitle ?? ""}`;
+    if (browserFiles.has(key)) continue;
     const row = document.createElement("p");
     row.className = "status";
     const message = document.createElement("span");
     message.className = "status native-file-status";
     message.setAttribute("role", "status");
-    row.append(item.name + " · ", message);
+    row.append(downloadJobLabel(file) + " · ", message);
     list.append(row);
     status(message, "nativeQueued");
-    const job = { ...file, row, message, controller: new AbortController() };
-    browserFiles.set(url, job);
+    const job = { ...file, key, row, message, controller: new AbortController() };
+    browserFiles.set(key, job);
     browserQueue.push(job);
   }
   runBrowserQueue();
@@ -1681,6 +1814,7 @@ function sizeLabel(bytes) {
 }
 
 const folderStages = {
+  embeddingSubtitles: "embeddingSubtitles",
   extractingAudio: "folderExtractingAudio",
   restarting: "restartingSource",
   refreshing: "refreshingSource",
@@ -1923,8 +2057,8 @@ async function saveFolderFiles(files, retry = null) {
         const row = document.createElement("li");
         const name = document.createElement("span");
         name.className = "folder-file-name";
-        name.textContent = file.item.name;
-        name.title = file.item.name;
+        name.textContent = downloadJobLabel(file);
+        name.title = name.textContent;
         file.state = document.createElement("span");
         file.state.className = "folder-file-state";
         row.append(name, file.state);
@@ -2013,9 +2147,11 @@ element("archive").addEventListener("click", async () => {
     if (custom) {
       ({blob, saved, skipped} = await customArchive(files, controller.signal));
     } else {
+      const subtitles = files.filter(file => file.subtitle !== undefined).map(file => [file.item.id, file.subtitle]);
       const response = await request(`/api/archive/${results.scan}`, {
         items: files.map(({item}) => item.id),
         formats: Object.fromEntries(files.map(({item, index}) => [item.id, index])),
+        ...(subtitles.length ? {subtitles: Object.fromEntries(subtitles)} : {}),
       }, controller.signal);
       blob = await response.blob();
       saved = Number(response.headers.get("X-Saved-Count"));

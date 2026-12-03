@@ -121,6 +121,7 @@ h1 { font-size: clamp(32px, 4vw, 56px); letter-spacing: -.055em; font-weight: 74
 .number-field { position:relative; display:block; }
 .number-field input { padding-right:24px; }
 .number-field>span { position:absolute; right:10px; top:50%; transform:translateY(-40%); font-size:11px; }
+.dimensions ~ label { margin-top:12px; }
 .template-tokens { font-size:12px; line-height:1.65; color:var(--muted); margin-top:5px; }
 .template-tokens p { margin:5px 0; }
 #name-preview { display:block; overflow-wrap:anywhere; font-size:12px; color:var(--dark-green); margin-top:6px; }
@@ -256,6 +257,8 @@ h1 { font-size: clamp(32px, 4vw, 56px); letter-spacing: -.055em; font-weight: 74
 .asset-content { padding: 10px 11px 11px; }
 .asset-name { font-size: 14px; font-weight: 700; margin: 0 0 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .asset-host { font-size: 12px; color: var(--muted); margin: 0 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset-subtitles { color: var(--muted); font-size: 12px; }
+.asset-subtitles span { display: block; margin-bottom: 3px; }
 .quality {
   display: block;
   width: 100%;
