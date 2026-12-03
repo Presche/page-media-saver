@@ -33,6 +33,10 @@ struct SmokeTests {
                                          statusCode: 200, httpVersion: nil,
                                          headerFields: ["Content-Type": "text/html"])!
         precondition(MediaFormat.forResponse(misleading) == nil)
+        precondition(MediaFormat.forMIME("audio/webm")?.kind == .audio)
+        let longName = MobileMediaClient.outputName(String(repeating: "标题🎬", count: 80) + ".mp4",
+                                                    format: MediaFormat.forName("file.mp4")!)
+        precondition(longName.utf8.count <= 224 && longName.hasSuffix(".mp4") && longName.hasPrefix("标题🎬"))
         print("Share links, HTML media, previews, and response checks passed")
 
         if let sampleURL = CommandLine.arguments.dropFirst().first {
@@ -49,6 +53,19 @@ struct SmokeTests {
             precondition(file != duplicate && original == second && original.count == 1_128_375)
             precondition(original[4..<8] == Data("ftyp".utf8))
             print("Downloaded \(file.lastPathComponent) completely (\(original.count) bytes); saved a second copy safely")
+
+            let examples: [(String, MediaKind, [UInt8])] = [
+                ("https://interactive-examples.mdn.mozilla.net/media/cc0-images/grapefruit-slice-332-332.jpg", .image, [0xff, 0xd8]),
+                ("https://interactive-examples.mdn.mozilla.net/media/cc0-audio/t-rex-roar.mp3", .audio, []),
+            ]
+            for (source, kind, signature) in examples {
+                let matches = try await client.scan(source)
+                precondition(matches.count == 1 && matches[0].kind == kind)
+                let saved = try await client.download(matches[0], into: directory)
+                let bytes = try Data(contentsOf: saved)
+                precondition(!bytes.isEmpty && bytes.prefix(signature.count) == Data(signature))
+                print("Downloaded \(saved.lastPathComponent) completely (\(bytes.count) bytes)")
+            }
         }
     }
 }

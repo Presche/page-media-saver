@@ -43,6 +43,7 @@ struct MediaFormat {
         .init(suffix: "ogg", mime: "audio/ogg", kind: .audio),
         .init(suffix: "opus", mime: "audio/opus", kind: .audio),
         .init(suffix: "flac", mime: "audio/flac", kind: .audio),
+        .init(suffix: "webm", mime: "audio/webm", kind: .audio),
         .init(suffix: "jpg", mime: "image/jpeg", kind: .image),
         .init(suffix: "png", mime: "image/png", kind: .image),
         .init(suffix: "gif", mime: "image/gif", kind: .image),
@@ -321,7 +322,7 @@ struct MobileMediaClient {
         }
         try Task.checkCancellation()
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        let filename = outputName(http.suggestedFilename ?? asset.url.lastPathComponent, format: format)
+        let filename = Self.outputName(http.suggestedFilename ?? asset.url.lastPathComponent, format: format)
         var destination = folder.appendingPathComponent(filename, isDirectory: false)
         var copy = 2
         while files.fileExists(atPath: destination.path) {
@@ -333,11 +334,17 @@ struct MobileMediaClient {
         return destination
     }
 
-    private func outputName(_ name: String, format: MediaFormat) -> String {
+    static func outputName(_ name: String, format: MediaFormat) -> String {
         let unsafe = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
         let stem = (name as NSString).deletingPathExtension.components(separatedBy: unsafe).joined(separator: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        return "\(stem.isEmpty ? format.kind.title : String(stem.prefix(110))).\(format.suffix)"
+        // Leave space for the extension and the suffix used when saving another copy.
+        var remaining = 220
+        let safe = stem.prefix { character in
+            remaining -= String(character).utf8.count
+            return remaining >= 0
+        }
+        return "\(safe.isEmpty ? format.kind.title : String(safe)).\(format.suffix)"
     }
 
     private func checked(_ response: URLResponse) throws -> HTTPURLResponse {

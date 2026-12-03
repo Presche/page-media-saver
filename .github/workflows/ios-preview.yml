@@ -21,7 +21,7 @@ jobs:
           swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" \
             ios/App/MediaLibrary.swift ios/Tests/SmokeTests.swift -o "$RUNNER_TEMP/media-checks"
           "$RUNNER_TEMP/media-checks"
-      - name: Try a public video download
+      - name: Try public video, image, and audio downloads
         continue-on-error: true
         run: |
           "$RUNNER_TEMP/media-checks" https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4
@@ -45,3 +45,21 @@ jobs:
           path: ${{ runner.temp }}/PageMediaSaver-iPhone.ipa
           if-no-files-found: error
           retention-days: 30
+      - name: Launch in iPhone Simulator
+        run: |
+          simulator=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(device["udid"] for runtime, entries in devices.items()
+              if ".iOS-" in runtime for device in entries if device["name"].startswith("iPhone")))')
+          xcrun simctl boot "$simulator"
+          xcodebuild -project ios/PageMediaSaver.xcodeproj -target PageMediaSaver \
+            -configuration Debug -sdk iphonesimulator -arch "$(uname -m)" \
+            CODE_SIGN_IDENTITY=- CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/iphone-simulator" build
+          xcrun simctl bootstatus "$simulator" -b
+          xcrun simctl install "$simulator" "$RUNNER_TEMP/iphone-simulator/PageMediaSaver.app"
+          app=$(xcrun simctl launch "$simulator" io.github.presche.pagemediasaver)
+          pid=${app##* }
+          sleep 2
+          ps -p "$pid" -o pid=,comm=
+          xcrun simctl shutdown "$simulator"
