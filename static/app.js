@@ -38,14 +38,7 @@ const strings = {
     imageTooLarge: "图片超过本机转换上限，请下载原图。",
     imageEncode: "浏览器无法生成此图片格式。",
     measuring: "正在读取缺少的原图尺寸…",
-    automaticCaption: "自动字幕",
-    originalAutomaticCaption: "原始自动字幕",
-    providedCaption: "来源提供",
-    translatedCaption: "来源自动翻译",
-    providedCaptionGroup: "原始字幕",
-    preferredTranslatedCaptionGroup: "常用语言 · 自动翻译",
-    otherAutomaticCaptionGroup: "其他自动字幕",
-    otherTranslatedCaptionGroup: "其他语言 · 自动翻译",
+    unknownCaptionLanguage: "未知语言",
     attachSubtitle: "合并字幕",
     noEmbeddedSubtitle: "不合并字幕",
     subtitleEncoder: "合并字幕需要 FFmpeg",
@@ -268,14 +261,7 @@ const strings = {
     imageTooLarge: "This image exceeds the conversion limit. Download the original.",
     imageEncode: "Your browser cannot encode this image format.",
     measuring: "Reading missing image dimensions…",
-    automaticCaption: "Automatic captions",
-    originalAutomaticCaption: "Original automatic captions",
-    providedCaption: "Provided by source",
-    translatedCaption: "Auto-translated by source",
-    providedCaptionGroup: "Original captions",
-    preferredTranslatedCaptionGroup: "Common languages · Auto-translated",
-    otherAutomaticCaptionGroup: "Other automatic captions",
-    otherTranslatedCaptionGroup: "Other languages · Auto-translated",
+    unknownCaptionLanguage: "Unknown language",
     attachSubtitle: "Embed subtitles",
     noEmbeddedSubtitle: "No embedded subtitles",
     subtitleEncoder: "Embedding subtitles requires FFmpeg",
@@ -660,44 +646,46 @@ function selectedSubtitle(item, index) {
       && itemFormats(item)[index]?.subtitleFormat && item.subtitleIds?.includes(id)) return id;
 }
 
-const legacyTranslatedCaption = /^([a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2})?)-[a-z]{2,3}-(?:[A-Za-z0-9_-]{11})$/;
 const captionLanguageNames = {
+  "zh-hans": {zh: "简体中文", en: "Chinese (Simplified)"},
+  "zh-hant": {zh: "繁体中文", en: "Chinese (Traditional)"},
   dz: {zh: "宗卡语", en: "Dzongkha"},
   fj: {zh: "斐济语", en: "Fijian"},
   gaa: {zh: "加族语", en: "Ga"},
 };
 
-function captionLanguageTag(track) {
-  return track.targetLanguage || (track.language || "").replace(/-orig$/i, "").replace(legacyTranslatedCaption, "$1");
-}
-
-function captionType(track) {
-  const raw = track.language || "";
-  if (track.translated === true || (track.translated == null && track.automatic && legacyTranslatedCaption.test(raw))) {
-    return "translatedCaption";
-  }
-  if (track.originalAutomatic === true || (track.automatic && /-orig$/i.test(raw))) return "originalAutomaticCaption";
-  return track.automatic ? "automaticCaption" : "providedCaption";
+function captionLanguageTag(value) {
+  if (typeof value !== "string") return "";
+  // YouTube may append a source language and a video ID to a display language.
+  const tag = value.trim().replace(/-orig$/i, "").replace(/-[A-Za-z0-9_-]{11}$/, "");
+  return /^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Z]{2}|\d{3}))?(?=-|$)/.exec(tag)?.[0] || "";
 }
 
 function captionOptionLabel(track) {
-  const tag = captionLanguageTag(track);
-  let name = tag || track.name;
-  if (tag && tag !== "und") {
-    try { name = new Intl.DisplayNames([language], {type: "language"}).of(tag) || tag; }
-    catch { /* Keep an unrecognized source language as supplied. */ }
-    if (name === tag) name = captionLanguageNames[tag.toLowerCase()]?.[language] || tag;
+  for (const value of [track.targetLanguage, track.language]) {
+    const tag = captionLanguageTag(value);
+    if (!tag || tag.toLowerCase() === "und") continue;
+    const known = captionLanguageNames[tag.toLowerCase()]?.[language];
+    if (known) return known;
+    try {
+      const name = new Intl.DisplayNames(language, {type: "language", fallback: "none", languageDisplay: "standard"}).of(tag);
+      if (name && name.toLowerCase() !== tag.toLowerCase()) return name;
+    } catch { /* Try the other source field if this is not a language tag. */ }
   }
-  return [name, t(captionType(track))].filter(Boolean).join(" · ");
+  return t("unknownCaptionLanguage");
 }
 
-function captionGroup(track) {
-  const type = captionType(track);
-  if (type === "translatedCaption") {
-    return /^(?:zh|en)(?:-|$)/i.test(captionLanguageTag(track))
-      ? "preferredTranslatedCaptionGroup" : "otherTranslatedCaptionGroup";
+function captionChoices(tracks, selected) {
+  const choices = new Map();
+  const rank = track => String(track.id) === selected ? 0 : track.translated ? 3 : track.automatic ? 2 : 1;
+  for (const track of tracks) {
+    const label = captionOptionLabel(track);
+    // A missing language name gives us no reason to merge those tracks.
+    const key = label === t("unknownCaptionLanguage") ? track.id : label;
+    const prior = choices.get(key);
+    if (!prior || rank(track) < rank(prior.track)) choices.set(key, {label, track});
   }
-  return type === "automaticCaption" ? "otherAutomaticCaptionGroup" : "providedCaptionGroup";
+  return Array.from(choices.values());
 }
 
 function updateSubtitlePicker(picker, item) {
@@ -710,7 +698,9 @@ function updateSubtitlePicker(picker, item) {
   const index = formatIndex(item);
   const optionKey = !results.ffmpeg ? "subtitleEncoder" : !itemFormats(item)[index]?.subtitleFormat
     ? "subtitleFormatUnavailable" : "noEmbeddedSubtitle";
-  const signature = `${optionKey}:${tracks.map(track => track.id).join(",")}`;
+  const chosen = selectedSubtitle(item, index);
+  const value = chosen === undefined ? "" : String(chosen);
+  const signature = `${language}:${optionKey}:${value}:${tracks.map(track => track.id).join(",")}`;
   if (select.dataset.options !== signature) {
     select.dataset.options = signature;
     select.disabled = optionKey !== "noEmbeddedSubtitle";
@@ -720,26 +710,14 @@ function updateSubtitlePicker(picker, item) {
     none.textContent = t(optionKey);
     select.replaceChildren(none);
     if (!select.disabled) {
-      const groups = new Map();
-      for (const track of tracks) {
-        const key = captionGroup(track);
-        if (!groups.has(key)) {
-          const group = document.createElement("optgroup");
-          group.label = t(key);
-          groups.set(key, group);
-        }
+      for (const {label, track} of captionChoices(tracks, value)) {
         const option = document.createElement("option");
         option.value = String(track.id);
-        option.textContent = captionOptionLabel(track);
-        groups.get(key).append(option);
-      }
-      for (const key of ["providedCaptionGroup", "preferredTranslatedCaptionGroup", "otherAutomaticCaptionGroup", "otherTranslatedCaptionGroup"]) {
-        if (groups.has(key)) select.append(groups.get(key));
+        option.textContent = label;
+        select.append(option);
       }
     }
   }
-  const chosen = selectedSubtitle(item, index);
-  const value = chosen === undefined ? "" : String(chosen);
   if (select.value !== value) select.value = value;
 }
 
@@ -1296,7 +1274,11 @@ function mediaCard(item) {
   label.className = "select-asset";
   const box = document.createElement("input");
   box.type = "checkbox";
-  box.setAttribute("aria-label", t("selectItem", item.name));
+  const captionName = item.kind === "subtitle" ? captionOptionLabel(item) : "";
+  const captionSuffix = captionName && item.language ? ` - ${item.language}` : "";
+  const title = captionSuffix && item.name.endsWith(captionSuffix) ? item.name.slice(0, -captionSuffix.length) : item.name;
+  const accessibleTitle = captionName ? `${title} · ${captionName}` : item.name;
+  box.setAttribute("aria-label", t("selectItem", accessibleTitle));
   box.dataset.item = item.id;
   box.addEventListener("change", () => {
     if (box.checked && selected.size >= results.maxBatch) {
@@ -1316,11 +1298,11 @@ function mediaCard(item) {
   const name = document.createElement("p");
   name.className = "asset-name";
   name.textContent = item.purpose === "audio-preview" ? t("audioPreviewName", item.name)
-    : isImage ? imageTitle(item) : item.name;
+    : isImage ? imageTitle(item) : title;
   name.title = name.textContent;
   const host = document.createElement("p");
   host.className = "asset-host";
-  host.textContent = [item.kind === "audio" && t("audioTrack"), item.kind === "subtitle" && captionOptionLabel(item),
+  host.textContent = [item.kind === "audio" && t("audioTrack"), captionName,
     item.kind === "subtitle" && item.format, item.platform || item.host].filter(Boolean).join(" · ");
   host.title = item.host;
   const footer = document.createElement("div");
@@ -1416,7 +1398,7 @@ function mediaCard(item) {
     save.textContent = enabled && listen ? t("saveAudio") : t(enabled ? "download" : "ffmpeg_required");
     save.disabled = !enabled;
     if (enabled) {
-      save.setAttribute("aria-label", t("downloadItem", item.name));
+      save.setAttribute("aria-label", t("downloadItem", accessibleTitle));
       save.removeAttribute("aria-disabled");
     } else {
       save.setAttribute("aria-disabled", "true");

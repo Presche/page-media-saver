@@ -45,7 +45,7 @@ function setup() {
     return filter;
   });
   const context = vm.createContext({
-    document: {getElementById: element, createElement: () => new Element(),
+    document: {documentElement: {}, getElementById: element, createElement: () => new Element(),
       querySelectorAll: selector => selector === "[data-filter]" ? filters : []},
     window: new Element(), URL, AbortController, ExportRules, location: {href: "http://localhost/"},
   });
@@ -73,10 +73,9 @@ test("linked subtitles move into the existing video card; the explicit subtitle 
   run("renderGallery(true)");
   assert.equal(gallery.children[0], movieCard);
   assert.equal(picker.hidden, false);
-  const [none, originals] = picker.lastElementChild.children;
+  const [none, english] = picker.lastElementChild.children;
   assert.equal(none.textContent, "不合并字幕");
-  assert.equal(originals.label, "原始字幕");
-  assert.equal(originals.children[0].textContent, "英语 · 原始自动字幕");
+  assert.equal(english.textContent, "英语");
   assert.equal(none.defaultSelected, true);
   assert.equal(picker.lastElementChild.value, "");
   assert.equal(filters[0].textContent, "全部 2");
@@ -86,36 +85,38 @@ test("linked subtitles move into the existing video card; the explicit subtitle 
   assert.deepEqual(gallery.children.map(card => card.dataset.assetId), [0, 2]);
 });
 
-test("the subtitle menu groups actual translations and prioritizes Chinese and English", () => {
+test("the subtitle menu shows only localized language names for exact YouTube track tags", () => {
   const {context, run, element, movie} = setup();
+  context.original.language = "en-nP7-2PuUl7o";
   context.tracks = [
-    {id: 3, language: "gaa", automatic: true, translated: true},
-    {id: 4, language: "dz", automatic: true, translated: true},
-    {id: 5, language: "fj", automatic: true, translated: true},
-    {id: 6, language: "zh-Hans-en-nP7-2PuUl7o", automatic: true, translated: true, targetLanguage: "zh-Hans"},
-    {id: 7, language: "en", automatic: true, translated: true},
-    {id: 8, language: "nl", automatic: true, translated: false},
-    {id: 9, language: "fr"},
-    {id: 10, language: "fi-en-nP7-2PuUl7o", automatic: true},
-  ].map(track => ({kind: "subtitle", name: "Film", ...track}));
-  // Emulate a browser whose language database returns raw codes for rare languages.
-  context.Intl = {DisplayNames: class { of(tag) { return tag; } }};
+    {id: 3, language: "gaa-en-nP7-2PuUl7o", targetLanguage: "gaa-en-nP7-2PuUl7o"},
+    {id: 4, language: "dz-en-nP7-2PuUl7o", targetLanguage: "dz-en-nP7-2PuUl7o"},
+    {id: 5, language: "fj-en-nP7-2PuUl7o"},
+    {id: 6, language: "zh-Hans-en-nP7-2PuUl7o", targetLanguage: "zh-Hans-en-nP7-2PuUl7o"},
+    {id: 7, language: "en", targetLanguage: "en"},
+    {id: 8, language: "nl-en-nP7-2PuUl7o"},
+    {id: 9, language: "zh-Hant-en-nP7-2PuUl7o", targetLanguage: "zh-Hant-en-nP7-2PuUl7o"},
+    {id: 10, language: "af-en-nP7-2PuUl7o", targetLanguage: "af-en-nP7-2PuUl7o"},
+    {id: 11, language: "ab-en-nP7-2PuUl7o", targetLanguage: "ab-en-nP7-2PuUl7o"},
+    {id: 12, language: "bn-en-nP7-2PuUl7o", targetLanguage: "bn-en-nP7-2PuUl7o"},
+    {id: 13, language: "nP7-2PuUl7o"},
+  ].map(track => ({kind: "subtitle", name: `Film - ${track.language}`, automatic: true, translated: true, ...track}));
   movie.subtitleIds = [0, ...context.tracks.map(track => track.id)];
   run("results.items.push(...tracks); renderGallery()");
-  const picker = element("gallery").children[0].querySelector(".asset-subtitles");
-  const [none, originals, common, otherAutomatic, otherTranslated] = picker.lastElementChild.children;
-  assert.equal(none.defaultSelected, true);
-  assert.equal(picker.lastElementChild.value, "");
-  assert.equal(originals.label, "原始字幕");
-  assert.deepEqual(originals.children.map(option => option.value), ["0", "9"]);
-  assert.equal(common.label, "常用语言 · 自动翻译");
-  assert.deepEqual(common.children.map(option => option.value), ["6", "7"]);
-  assert.equal(otherAutomatic.label, "其他自动字幕");
-  assert.equal(otherAutomatic.children[0].textContent, "nl · 自动字幕");
-  assert.equal(otherTranslated.label, "其他语言 · 自动翻译");
-  assert.deepEqual(otherTranslated.children.map(option => option.textContent), [
-    "加族语 · 来源自动翻译", "宗卡语 · 来源自动翻译", "斐济语 · 来源自动翻译", "fi · 来源自动翻译",
-  ]);
+  const picker = () => element("gallery").children[0].querySelector(".asset-subtitles").lastElementChild;
+  const labels = () => picker().children.map(option => option.textContent);
+  assert.equal(picker().children[0].defaultSelected, true);
+  assert.equal(picker().value, "");
+  assert.deepEqual(labels(), ["不合并字幕", "英语", "加族语", "宗卡语", "斐济语", "简体中文", "荷兰语",
+    "繁体中文", "南非荷兰语", "阿布哈西亚语", "孟加拉语", "未知语言"]);
+  picker().value = "10";
+  picker().events.change();
+  element("language").events.click();
+  assert.deepEqual(labels(), ["No embedded subtitles", "English", "Ga", "Dzongkha", "Fijian", "Chinese (Simplified)",
+    "Dutch", "Chinese (Traditional)", "Afrikaans", "Abkhazian", "Bangla", "Unknown language"]);
+  assert.equal(picker().value, "10");
+  run('view = "subtitle"; renderGallery()');
+  assert.equal(element("gallery").children.find(card => card.dataset.assetId === 6).querySelector(".asset-name").textContent, "Film");
 });
 
 test("download snapshots preserve subtitle ID zero and omit subtitles for unsupported formats", async () => {

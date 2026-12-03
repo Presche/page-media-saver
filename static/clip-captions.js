@@ -38,9 +38,8 @@
     const tracks = results.items.filter(track => track.kind === "subtitle" && ids.has(track.id));
     const options = el("source"), selected = options.value;
     options.replaceChildren(new Option(words("选择语言","Choose a language"), ""));
-    for (const track of tracks) {
-      const name = [track.language || track.name, track.automatic && t("automaticCaption"), track.format].filter(Boolean).join(" · ");
-      options.add(new Option(name, String(track.id)));
+    for (const {label, track} of captionChoices(tracks, selected)) {
+      options.add(new Option(label, String(track.id)));
     }
     options.value = selected || "";
     el("source-label").hidden = !tracks.length;
