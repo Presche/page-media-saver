@@ -1,0 +1,113 @@
+# Page Media Saver · 原画质媒体下载器
+
+## v0.5 快速开始
+
+Windows 首次使用，在解压后的 `page-media-saver` 目录运行 `python -m pip install -r requirements.txt`，然后双击 `Start-Windows.cmd`。电脑浏览器会打开 8766 端口的下载器。保持启动窗口开启，手机连同一个 Wi-Fi，打开窗口列出的局域网地址。
+
+- **边查边下**　一次粘贴最多 8 条链接。一个来源先返回，就可以预览、选画质或保存其文件。点「停止等待」后，已经出现的素材仍可下载。
+- **按字幕剪辑**　在视频卡片点「截取片段」→「按字幕找片段」，选择该视频的字幕语言，或从设备导入 UTF-8 的 SRT / WebVTT。搜索一句台词，点它即可定位画面并填入起止时间。微调选段后点「导出选段字幕 · VTT」可得到独立字幕文件，起点从片段零点计算。导入的字幕在浏览器内处理，单文件上限 2 MiB、2 万条。导出 MP4 或 M4A 片段需要 FFmpeg。
+- **查看平台实测**　首页展开「哪些平台实测过？」可查看各平台哪类文件成功下载、哪一步遇到问题，以及对应版本。点「填入 MDN 视频」或「填入维基共享图片」可以把示例加到输入框，再点「查找素材」即可在自己的网络复测。v0.5 的公开样本中，Instagram 视频、X 照片、Wikimedia 原图和 MDN 官方 MP4 通过完整解码。同一 MDN 样片既能从直链下载，也能从它的演示网页中识别出来。YouTube 两个样本在准备文件时返回 HTTP 403，另一个样本的解析结果随请求变化。Wikimedia 视频说明页现已正确排除，原文件在测试网络返回 HTTP 429。
+- **排查本机环境**　运行 `python app.py --doctor --proxy auto` 可看到当前 Python、提取器、FFmpeg、JavaScript 运行时和代理端口状态。启动器自动读取已有 HTTP 代理，未配置时直连。需要强制使用已配置的系统代理时可指定 `--proxy system`。
+
+## 素材工作台
+
+「网页链接」用于查找素材，「本机文件」用于直接处理当前设备上的文件。在素材列表按类型切换，勾选要保存的项目，再到「筛选与导出」选格式和设置文件名。
+
+- **字幕**　识别网页播放器的字幕轨，以及视频提取器提供的 VTT、SRT 直链。结果显示语言和自动字幕标记，可单独下载或与视频放入同一批。站点、视频和语言决定实际可用字幕。
+- **图片**　按最小宽度、高度筛选，可查看大图，保留原格式或在浏览器转换为 PNG、JPEG、WebP。没有尺寸记录时会尝试加载原图测量。图片转换输出单帧，JPEG 透明区域填白。单图转换限 64 MiB、4000 万像素。
+- **设备处理**　选入本地文件即可转换图片、播放音视频，或在支持录制的浏览器上按时间导出片段。本地文件留在浏览器。网页音视频卡片上的「在此设备处理」会先从服务准备选中轨道，然后由当前浏览器编码。设备端视频录制要求页面保持前台，以播放速度导出 MP4 或 WebM，取决于浏览器编码器。设备端仅音频导出按所选区间写入 WAV，输入上限为 64 MiB、15 分钟，选段最长 5 分钟。需要精确剪辑并嵌入来源和时间点时可使用视频卡片的「截取片段」。
+- **规则命名**　例如 `{date}_{site}_{index}_{name}`。可使用名称、来源、日期、类型和批内序号。扩展名随实际输出格式自动添加。保存到文件夹或 ZIP 可按类型、来源或日期创建子目录。普通下载由浏览器选择保存位置。
+
+把链接或一段分享文字粘进网页。一次可查找 8 条链接，从同一批结果筛选图片、视频、音频和文件。每个视频显示一张卡片，可选画质后直接下载。勾选多项后，可以逐个下载、保存到所选文件夹，或打包 ZIP。保存到文件夹需要支持目录访问的浏览器，例如电脑上的 Chrome 或 Edge，通过本机地址或 HTTPS 使用。
+
+在「图片」里点缩略图，可直接在结果区查看大图、切换上一张或下一张，也可以下载原图。视频来源提供的封面会标为「视频封面」。从带缩略图的网页查找时，列表优先载入小图；单张图片的预览上限为 12 MiB，下载仍可获取来源提供的原图。
+
+在「音频」里选择音轨，点击「试听」或「下载」。来源提供多条音轨时，可按实际可用的语言、格式和码率选择。来源只有音画合一的版本、且解析器能确认支持的音频编码时，会提供「无损提取」，由本机 FFmpeg 拷贝音轨。
+
+在视频卡片点击「截取片段」，可以播放所选画质的视频，分别在起点和终点点「取当前时间」，也可以手填时间，例如 `1:12.500`。点「播放选段」可以先检查这段内容。点击「导出 MP4」保存视频，或「只导出音频」保存 M4A。导出文件名带起止时间，媒体备注中记录来源和时间范围。剪辑由运行服务的电脑用 FFmpeg 完成，会重新编码。首次预览需要准备所选画质的完整文件，每段最长 5 分钟，导出文件上限 128 MiB。
+
+保存到文件夹时，最多同时处理三个文件。哪个先写完，哪个就先出现在所选文件夹里。每个文件单独显示下载、音画合并、写入和完成状态。一项失败后，其他项会继续。「只重试失败项」沿用原画质和所选文件夹。可以在保存时浏览、改选素材或查找新链接，取消时已经保存的文件会保留。
+
+点击视频卡片的「下载」后，页面会准备所选画质。文件就绪后，浏览器会用视频标题和扩展名保存它。同一次查找中，「下载」和「保存到文件夹」共享同一画质的准备进度，也会复用仍在临时缓存中的成品。只取消其中一项时，另一项会继续。来源中断或合并失败时，页面会显示对应文件的原因。
+
+部分视频在同一分辨率下既提供 HLS 分片，也提供可直接读取的视频轨。画质菜单会列出匹配的直连视频轨及最终文件格式。需要另取音轨时，程序会自动用 FFmpeg 合并。
+
+## 启动
+
+需要 Python 3.10 或更新版本。在解压后的 `page-media-saver` 目录运行。
+
+```powershell
+# Windows
+python -m pip install -r requirements.txt
+python app.py --lan
+```
+
+```sh
+# macOS / Linux
+python3 -m pip install -r requirements.txt
+python3 app.py --lan
+```
+
+上述手动命令默认监听 8765 端口。电脑打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。手机或平板连相同 Wi-Fi 后，打开启动窗口列出的局域网地址。若电脑有多个地址，选择与手机处于同一网段的地址。
+
+同一个视频的原生档位会显示在画质菜单。部分高清档需要用 FFmpeg 合并视频和音轨，合并会保留原始轨道。若来源缺少 1080p 或 720p，且有更高档位，可选择标为「转码生成」的档位。Windows 的 Python 依赖包含 FFmpeg，应用也可以使用运行电脑 `PATH` 中的 FFmpeg。部分视频站的解析还需 Node 22 或 Deno 2.3 及以上版本。[yt-dlp 运行时说明](https://github.com/yt-dlp/yt-dlp/wiki/ejs)
+
+## 在自己的网络复测一条链接
+
+保持下载器窗口运行，在同一项目目录另外打开 PowerShell。例如，复测之前报错的 YouTube 链接可以用下面的命令。
+
+```powershell
+python check_download.py "https://youtu.be/iJHafIscEFM" --kind video
+```
+
+命令会在当前网络完成素材识别、选原生档位、准备文件、读取完整文件和 FFmpeg 解码，列出各阶段用时以及失败原因。也可以指定 `--kind image` 或 `--kind audio`。默认连接启动器的 8766 端口，手动启动为 8765 时加 `--base http://127.0.0.1:8765`。下载的测试文件会自动清理。仅收全字节、未完成解码时会单独提示。
+
+## Docker
+
+镜像包含解析依赖、Node 和 FFmpeg。以下方式把服务开放给运行电脑，适合本机访问或在其前面配置反向代理。
+
+```sh
+docker build -t page-media-saver .
+docker run --rm -p 127.0.0.1:8765:8765 page-media-saver
+```
+
+## 使用系统代理
+
+如果浏览器依靠本机 HTTP 代理上网，关闭当前的下载器进程，再在原来的项目目录运行。
+
+```powershell
+python app.py --port 8766 --proxy auto
+```
+
+要在缺少系统 HTTP 代理时报错退出，可将 `auto` 改为 `system`。启动信息会显示实际连接方式和 FFmpeg 路径。更新后可在旧的 PowerShell 窗口按 Ctrl+C，再执行启动命令并重新查找素材。也可以用 `--proxy http://127.0.0.1:7890` 指定运行电脑上已有的 HTTP 代理。系统 DNS 解析失败或返回 IPv4 保留网段时，代理模式会通过同一代理向 Cloudflare 查询公网地址，再连接经过校验的地址。
+
+## 跨网络使用
+
+可把同一应用运行在有固定 HTTPS 域名的服务器上。启动时在服务器环境中设置 `PAGE_MEDIA_PASSWORD`，并传入实际域名。
+
+```sh
+python3 app.py --public-origin https://media.example.com
+```
+
+将 HTTPS 反向代理指向 `127.0.0.1:8765`，保留原始 Host 请求头，登录用户名为 `media`。各端使用同一个 HTTPS 地址。使用 Docker 时可用 `-e PAGE_MEDIA_PASSWORD` 从宿主机传入密码，并在镜像名之后加 `--lan --public-origin https://media.example.com`。在反向代理上为大文件下载保留足够的读取超时。
+
+## 媒体和画质
+
+- 程序会尝试匹配站点提取器。Pornhub 和 XVideos 有对应提取器，本项目上轮实测的视频页和图集页在当前网络返回 HTTP 403。普通公开网页可解析图片、视频、音频和常见嵌入式播放器，也支持媒体、PDF 和 ZIP 直链。来源返回 HTTP 410 时，界面会显示该地址当前不可用。[视频站点](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) · [图集站点](https://github.com/mikf/gallery-dl/blob/master/docs/supportedsites.md)
+- 图集保存提取器返回的源图。普通网页优先取明确标注的原图或最大 `srcset` 候选。视频按可提取的分辨率、帧率和码率选档，界面显示已知的分辨率。
+- 画质取决于来源实际提供的文件。站点只提供压缩后版本时，保存的是当前可获取的最高档。支持直链和部分公开、无加密的 HLS 与 DASH 点播格式。
+- 单文件默认上限为 8 GiB，可在启动前用环境变量 `PAGE_MEDIA_MAX_FILE_MIB` 指定 MiB 数。多轨视频需要临时空间存放原始音视频轨和合并结果。ZIP 每批最多 20 个文件，共 80 MiB。大视频可直接下载或保存到文件夹。
+
+## English
+
+On Windows, install the requirements once and open `Start-Windows.cmd`. The launcher opens port 8766 and prints an address for phones on the same Wi-Fi. Run `python app.py --doctor --proxy auto` to check which tools and network route this Python installation uses.
+
+Search results appear as each site finishes. You can download the first file while other sites are still loading. Stop waiting to keep the results already shown. The home page lists measured outcomes by platform and media type. Its sample buttons add a short video or original image to the link box for a local check. For a diagnostic with timings, run `python check_download.py URL --kind video` while the service is running. It downloads a temporary file, validates its full contents with FFmpeg, and removes the test file. In a video’s clip editor, open **Find a clip by its captions**, select a matching track or import a local UTF-8 SRT/VTT, and click a cue to set the clip range. Save the selection as a separate VTT with timestamps relative to the clip.
+
+The workspace combines web imports and on-device processing. Filter images by minimum dimensions, convert images to PNG/JPEG/WebP, export available VTT/SRT captions, and organize folder or ZIP exports using filename templates and date, site or media-type subfolders. Local file processing uses the browser. Audio and video capture requires a supported encoder and a foreground tab.
+
+Select Images and click a thumbnail to view it in the results, browse the gallery, or download the original. Available video covers appear here as well. Select Audio to preview or save a track in its source format. When only a combined video is available and its audio codec is supported, FFmpeg can extract the audio without re-encoding.
+
+Choose **Clip** on a video card to preview the selected quality, mark the start and end, and export an MP4 video or M4A audio clip. FFmpeg prepares the complete source before clipping. Exports are re-encoded, carry the source and time range in their metadata, and are limited to five minutes and 128 MiB per clip.
+
+Install the dependencies with `python -m pip install -r requirements.txt` and run `python app.py --lan`. Open [http://127.0.0.1:8765](http://127.0.0.1:8765) locally or the host computer's Wi-Fi address on mobile. Docker includes FFmpeg for lossless stream merging and Node for sites that need a JavaScript runtime. The HTTPS origin option supports the same browser workflow across networks.

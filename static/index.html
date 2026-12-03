@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#20213a">
+  <title>网页素材下载器</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/image-tools.js" defer></script>
+  <script src="/export-rules.js" defer></script>
+  <script src="/app.js" defer></script>
+  <script src="/caption-tools.js" defer></script>
+  <script src="/clip-captions.js" defer></script>
+  <script src="/device-tools.js" defer></script>
+  <script src="/compatibility.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#heading"><span class="zh">跳到工作区</span><span class="en" lang="en">Skip to workspace</span></a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"><i></i></span><span>Page Media Saver</span></a>
+      <nav class="topnav">
+        <a href="#sources"><span class="zh">添加素材</span><span class="en" lang="en">Add media</span></a>
+        <a href="#assets"><span class="zh">素材列表</span><span class="en" lang="en">Collection</span></a>
+        <a href="#preferences"><span class="zh">导出设置</span><span class="en" lang="en">Export settings</span></a>
+      </nav>
+      <button type="button" class="language" id="language" lang="en">English</button>
+    </div>
+  </header>
+  <main class="layout">
+    <h1 id="heading" tabindex="-1"><span class="zh">素材工作台</span><span class="en" lang="en">Media workspace</span></h1>
+    <div class="source-grid" id="sources">
+      <section class="start" aria-labelledby="links-title">
+        <div class="intake-title">
+          <span class="source-icon link-icon" aria-hidden="true"></span>
+          <h2 id="links-title"><span class="zh">网页链接</span><span class="en" lang="en">Web links</span></h2>
+        </div>
+        <form class="entry" id="scan-form">
+          <label for="url" data-text="urlLabel">粘贴链接或分享文字</label>
+          <textarea id="url" name="url" rows="2" placeholder="https://" required maxlength="65544"
+            autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="link-help"></textarea>
+          <div class="entry-actions">
+            <p id="link-help" class="hint"><span class="zh">每次最多 8 条链接</span><span class="en" lang="en">Up to 8 links per scan</span></p>
+            <button type="button" class="quiet" id="cancel-scan" data-text="stopScan" hidden>停止等待</button>
+            <button type="submit" id="scan-button" class="primary" data-text="scan">查找素材</button>
+          </div>
+          <p id="scan-status" class="status" role="status" aria-live="polite"></p>
+          <details id="link-reports" class="link-reports" hidden>
+            <summary id="link-report-summary"></summary><ul id="link-report-list"></ul>
+          </details>
+        </form>
+      </section>
+      <section id="device-area" class="device-panel" aria-labelledby="device-title">
+        <div class="intake-title"><span class="source-icon drive-icon" aria-hidden="true"></span>
+          <h2 id="device-title"><span class="zh">本机文件</span><span class="en" lang="en">Device files</span></h2>
+        </div>
+        <p class="device-intro"><span class="zh">在当前设备上转换图片或截取音视频。</span><span class="en" lang="en">Convert images or trim audio and video on this device.</span></p>
+        <div class="device-picker">
+          <label for="device-file"><span class="zh">选择文件</span><span class="en" lang="en">Choose file</span></label>
+          <input type="file" id="device-file" accept="image/*,video/*,audio/*">
+        </div>
+        <div id="device-preview"></div>
+        <div class="device-actions">
+          <label id="device-format-label" for="device-format"><span class="zh">转换为</span><span class="en" lang="en">Convert to</span>
+            <select id="device-format" disabled><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select>
+          </label>
+          <button id="device-save" type="button" class="quiet" disabled><span class="zh">导出文件</span><span class="en" lang="en">Export file</span></button>
+        </div>
+        <p id="device-status" class="status" role="status"></p>
+      </section>
+    </div>
+    <details class="compatibility" id="platform-checks">
+      <summary><span class="zh">哪些平台实测过？</span><span class="en" lang="en">Which platforms have been tested?</span></summary>
+      <div class="compat-body">
+        <p class="compat-note"><time datetime="2026-12-03">2026-12-03</time> ·
+          <span class="zh">v0.4 对 26 条链接共测了 54 次，v0.5 实测 11 条链接，包含此前的 7 条和另外 4 条。「已有成功样本」表示至少有一次下载了完整文件并成功解码。</span>
+          <span class="en" lang="en">v0.4 tested 26 links in 54 attempts. v0.5 tested 11 links, including seven previous links and four additional samples. A verified sample means at least one run downloaded and decoded the entire file.</span>
+        </p>
+        <div class="compat-examples" role="group" aria-labelledby="compat-example-label">
+          <strong id="compat-example-label"><span class="zh">用样本测试当前网络</span><span class="en" lang="en">Test your connection with a sample</span></strong>
+          <button class="quiet" type="button" data-example="video"><span class="zh">填入 MDN 视频</span><span class="en" lang="en">Add MDN video</span></button>
+          <button class="quiet" type="button" data-example="image"><span class="zh">填入维基共享图片</span><span class="en" lang="en">Add Wikimedia image</span></button>
+        </div>
+        <p id="compat-feedback" class="hint" role="status"></p>
+        <div class="compat-filters" role="group" aria-labelledby="compat-filter-label">
+          <span id="compat-filter-label"><span class="zh">查看结果</span><span class="en" lang="en">Show results</span></span>
+          <button type="button" data-outcome="all" aria-pressed="true"><span class="zh">全部</span><span class="en" lang="en">All</span></button>
+          <button type="button" data-outcome="verified" aria-pressed="false"><span class="zh">有成功样本</span><span class="en" lang="en">Verified</span></button>
+          <button type="button" data-outcome="failed" aria-pressed="false"><span class="zh">未下到文件</span><span class="en" lang="en">Incomplete</span></button>
+        </div>
+        <table class="compat-table">
+          <caption class="compat-caption"><span class="zh">各平台的实测样本和下载结果</span><span class="en" lang="en">Tested platform samples and download results</span></caption>
+          <thead><tr>
+            <th scope="col"><span class="zh">平台与素材</span><span class="en" lang="en">Platform and media</span></th>
+            <th scope="col"><span class="zh">实测结果</span><span class="en" lang="en">Test result</span></th>
+          </tr></thead>
+          <tbody id="compat-samples"></tbody>
+        </table>
+      </div>
+    </details>
+    <div id="browser-downloads" hidden></div>
+    <div id="folder-transfer" class="folder-transfer" hidden>
+      <div>
+        <p id="folder-status" class="status" role="status" aria-live="polite"></p>
+        <progress id="folder-progress" aria-labelledby="folder-status" hidden></progress>
+        <ul id="folder-files" class="folder-files" hidden></ul>
+      </div>
+      <button class="quiet" type="button" id="cancel-folder" data-text="cancelFolder" hidden>取消保存</button>
+      <button class="quiet" type="button" id="retry-folder" data-text="retryFolder" hidden>只重试失败项</button>
+    </div>
+
+    <div class="work-grid">
+      <section class="collection-panel" id="assets" aria-labelledby="collection-title">
+        <div class="panel-heading"><span class="panel-icon collection-icon" aria-hidden="true"></span><h2 id="collection-title"><span class="zh">素材列表</span><span class="en" lang="en">Collection</span></h2></div>
+    <section id="results" class="results" aria-labelledby="page-title" hidden>
+      <div class="results-header">
+        <div class="source">
+          <p id="source-host"></p>
+          <h2 id="page-title"></h2>
+        </div>
+        <div class="filters" id="filters" role="group" aria-label="素材类型">
+          <button type="button" data-filter="all" aria-pressed="true"></button>
+          <button type="button" data-filter="image" aria-pressed="false"></button>
+          <button type="button" data-filter="video" aria-pressed="false"></button>
+          <button type="button" data-filter="audio" aria-pressed="false"></button>
+          <button type="button" data-filter="subtitle" aria-pressed="false"></button>
+          <button type="button" data-filter="file" aria-pressed="false"></button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <div class="selection">
+          <button type="button" class="quiet" id="select-all" data-text="select">选择当前列表</button>
+          <button type="button" class="quiet" id="clear" data-text="clear">清除选择</button>
+        </div>
+        <div class="pack">
+          <span id="selected-count" class="count" aria-live="polite"></span>
+          <button class="primary" type="button" id="download-selected" data-text="downloadSelected" disabled>下载选中</button>
+          <button class="quiet" type="button" id="save-folder" data-text="saveFolder" hidden disabled>保存到文件夹</button>
+          <button class="quiet" type="button" id="archive" data-text="pack" disabled>打包 ZIP</button>
+          <a id="save-archive" class="quiet" download="page-media.zip" hidden data-text="saveZip">保存 ZIP</a>
+        </div>
+      </div>
+      <p id="archive-status" class="status" role="status" aria-live="polite"></p>
+      <p id="ffmpeg-hint" class="hint" data-text="ffmpegHint" hidden>高画质可能需要 FFmpeg 合并视频和音轨，合并保留来源画质。</p>
+      <p id="filter-empty" class="empty" hidden data-text="filterEmpty">此类型暂无素材。</p>
+      <section id="image-viewer" class="image-viewer" aria-labelledby="viewer-title" tabindex="-1" hidden>
+        <div class="viewer-header">
+          <h3 id="viewer-title" aria-live="polite"></h3>
+          <button type="button" class="quiet" id="viewer-close" data-text="closePreview">收起预览</button>
+        </div>
+        <div class="viewer-canvas">
+          <div id="viewer-image-stage"></div>
+          <p id="viewer-status" role="status"></p>
+        </div>
+        <div class="viewer-footer">
+          <div class="viewer-controls">
+            <button type="button" class="quiet" id="viewer-prev" data-text="previousImage">上一张</button>
+            <span id="viewer-position" class="count"></span>
+            <button type="button" class="quiet" id="viewer-next" data-text="nextImage">下一张</button>
+          </div>
+          <span id="viewer-dimensions" class="count"></span>
+          <button type="button" class="primary" id="viewer-download" data-text="downloadImage">下载图片</button>
+        </div>
+      </section>
+      <section id="clip-editor" class="clip-editor" aria-labelledby="clip-title" hidden>
+        <header><h3 id="clip-title"></h3><button type="button" class="quiet" id="clip-close" data-text="closeClip">收起剪辑</button></header>
+        <video id="clip-player" controls playsinline preload="metadata" hidden></video>
+        <p id="clip-help" class="hint" data-text="clipHelp">先准备所选画质的完整文件。时间可填分:秒或秒数，每段最多 5 分钟。</p>
+        <details id="cap-panel" class="caption-panel">
+          <summary><span class="zh">按字幕找片段</span><span class="en" lang="en">Find a clip by its captions</span></summary>
+          <div class="caption-inputs">
+            <label id="cap-source-label"><span class="zh">视频自带字幕</span><span class="en" lang="en">Video captions</span><select id="cap-source"></select></label>
+            <label><span class="zh">导入本机 VTT / SRT</span><span class="en" lang="en">Import a VTT / SRT file</span><input id="cap-file" type="file" accept=".vtt,.srt,text/vtt,application/x-subrip"></label>
+          </div>
+          <div id="cap-tools" hidden>
+            <label for="cap-query"><span class="zh">搜索字幕，点一句设置片段起止时间</span><span class="en" lang="en">Search captions, then pick a cue to set the clip range</span></label>
+            <input id="cap-query" type="search">
+            <div id="cap-list" class="caption-list"></div>
+            <div class="clip-actions">
+              <button type="button" class="quiet" id="cap-prev"><span class="zh">上一页</span><span class="en" lang="en">Previous</span></button>
+              <button type="button" class="quiet" id="cap-next"><span class="zh">下一页</span><span class="en" lang="en">Next</span></button>
+              <button type="button" class="quiet" id="cap-save"><span class="zh">导出选段字幕 · VTT</span><span class="en" lang="en">Save clip captions · VTT</span></button>
+            </div>
+          </div>
+          <p id="cap-state" class="hint" role="status"></p>
+        </details>
+        <div class="clip-range">
+          <div><label for="clip-start" data-text="clipStart">起点</label><input id="clip-start" value="0:00" aria-describedby="clip-help"><button type="button" class="quiet" id="clip-in" data-text="markTime">取当前时间</button></div>
+          <div><label for="clip-end" data-text="clipEnd">终点</label><input id="clip-end" value="0:15" aria-describedby="clip-help"><button type="button" class="quiet" id="clip-out" data-text="markTime">取当前时间</button></div>
+        </div>
+        <div class="clip-actions"><button type="button" class="quiet" id="clip-preview" data-text="previewRange">播放选段</button><button type="button" class="primary" id="clip-video" data-text="exportVideo">导出 MP4</button><button type="button" class="quiet" id="clip-audio" data-text="exportAudio">只导出音频</button>
+          <a id="clip-result" class="quiet" download hidden data-text="saveAgain">重新下载</a></div>
+        <p class="status" role="status" id="clip-state"></p>
+      </section>
+      <div id="gallery" class="gallery"></div>
+    </section>
+
+        <div class="collection-placeholder">
+          <div class="empty-art" aria-hidden="true"><i></i><b></b></div>
+          <h3><span class="zh">等待网页素材</span><span class="en" lang="en">No web media yet</span></h3>
+          <p><span class="zh">查找链接后，可在这里筛选、预览和下载。</span><span class="en" lang="en">Scan a link to filter, preview and download its media here.</span></p>
+        </div>
+      </section>
+      <details class="settings-panel" id="preferences" open>
+        <summary class="panel-heading"><span class="panel-icon settings-icon" aria-hidden="true"></span><h2 id="prefs-title"><span class="zh">筛选与导出</span><span class="en" lang="en">Filter &amp; export</span></h2></summary>
+        <div class="settings-body">
+          <fieldset><legend><span class="zh">图片尺寸</span><span class="en" lang="en">Image dimensions</span></legend>
+            <div class="dimensions">
+              <label for="min-width"><span class="zh">最小宽度</span><span class="en" lang="en">Min width</span><span class="number-field"><input id="min-width" type="number" inputmode="numeric" min="0" step="1" placeholder="0"><span aria-hidden="true">px</span></span></label>
+              <label for="min-height"><span class="zh">最小高度</span><span class="en" lang="en">Min height</span><span class="number-field"><input id="min-height" type="number" inputmode="numeric" min="0" step="1" placeholder="0"><span aria-hidden="true">px</span></span></label>
+            </div>
+            <p id="dimension-status" class="hint" role="status"></p>
+          </fieldset>
+          <fieldset><legend><span class="zh">导出设置</span><span class="en" lang="en">Export settings</span></legend>
+            <label for="image-format"><span class="zh">图片格式</span><span class="en" lang="en">Image format</span></label>
+            <select id="image-format"><option value="original" data-text="originalImage">原格式</option><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select>
+            <label for="name-template"><span class="zh">文件名模板</span><span class="en" lang="en">Filename template</span></label>
+            <input id="name-template" type="text" value="{name}" maxlength="180" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="tokens-help name-preview">
+            <details id="tokens-help" class="template-tokens"><summary><span class="zh">可用命名字段</span><span class="en" lang="en">Available fields</span></summary>
+              <p><code>{name}</code> <span class="zh">名称</span><span class="en" lang="en">Title</span> · <code>{site}</code> <span class="zh">来源</span><span class="en" lang="en">Site</span> · <code>{index}</code> <span class="zh">序号</span><span class="en" lang="en">Number</span> · <code>{type}</code> <span class="zh">类型</span><span class="en" lang="en">Type</span> · <code>{date}</code> <span class="zh">日期</span><span class="en" lang="en">Date</span></p></details>
+            <output id="name-preview" for="name-template archive-by"></output>
+            <label for="archive-by"><span class="zh">子文件夹</span><span class="en" lang="en">Subfolders</span></label>
+            <select id="archive-by"><option value="none" data-text="groupNone">同一目录</option><option value="type" data-text="groupType">按素材类型</option><option value="site" data-text="groupSite">按来源网站</option><option value="date" data-text="groupDate">按日期</option></select>
+          </fieldset>
+        </div>
+      </details>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,2023 @@
+"use strict";
+
+const strings = {
+  zh: {
+    noClipEncoder: "可预览原文件、查找和导出字幕。导出视频或音频片段需要在运行服务的电脑上安装 FFmpeg。",
+    captionsOnly: "当前画质需要 FFmpeg 才能准备视频。可以先查找字幕并导出选段 VTT。",
+    stoppedEmpty: "已停止查找。",
+    stopScan: "停止等待", stoppedScan: "已停止等待，已返回的素材仍可下载。", interruptedScan: "接收结果时连接中断，已返回的素材仍可下载。",
+    scanProgress: (done, count) => `已处理 ${done} / ${count}`,
+    collectStage: "查找素材",
+    prepareStage: "准备文件",
+    saveStage: "保存文件",
+    packStage: "打包 ZIP",
+    clipStage: "导出片段",
+    serviceStatus: code => `下载器服务返回 HTTP ${code}。请确认服务仍在运行，再重新查找素材。`,
+    sourceCheckPage: "打开来源页，确认这条素材目前可公开访问。",
+    sourceCheckFile: "打开来源页，查看是否提供可下载的公开文件。",
+    sourceNewLink: "请从当前来源页复制最新的素材链接。",
+    sourceWait: "请稍后再试。",
+    sourceRetryAfter: seconds => seconds === 0 ? "来源允许现在重试。" : `来源建议等待 ${seconds} 秒后重试。`,
+    noResultDetails: "本次未取得素材，原因见下方的链接提示。",
+
+    subtitle: "字幕",
+    originalImage: "原格式",
+    groupNone: "同一目录",
+    groupType: "按素材类型",
+    groupSite: "按来源网站",
+    groupDate: "按日期",
+    imageDecode: "浏览器无法解码这张图片，请尝试下载原格式。",
+    imageTooLarge: "图片超过本机转换上限，请下载原图。",
+    imageEncode: "浏览器无法生成此图片格式。",
+    measuring: "正在读取缺少的原图尺寸…",
+    automaticCaption: "自动字幕",
+
+    clipAction: "截取片段",
+    closeClip: "收起剪辑",
+    clipHelp: "先准备所选画质的完整文件。时间可填分:秒或秒数，每段最多 5 分钟。",
+    clipStart: "起点",
+    clipEnd: "终点",
+    markTime: "取当前时间",
+    previewRange: "播放选段",
+    exportVideo: "导出 MP4",
+    exportAudio: "只导出音频",
+    openingClip: "正在准备完整视频…",
+    exportingClip: "正在编码片段…",
+    clipDone: "片段已就绪，已请求浏览器保存。",
+    clipManual: "浏览器无法预览此格式。可输入时间导出片段。",
+    clip_range: "请检查起点和终点。片段须在原视频内，最长 5 分钟。",
+    clip_failed: "片段导出失败，请检查所选格式或缩短范围。",
+    clip_no_audio: "该视频没有可导出的音轨。",
+    clip_large: "片段超过 128 MiB，请缩短范围。",
+    clip_busy: "已有片段正在导出，请稍后重试。",
+    viewImage: "查看大图",
+    previewImage: name => `预览图片 · ${name}`,
+    videoCoverName: name => `视频封面 · ${name}`,
+    previewLoading: "正在加载图片…",
+    previewUnavailable: "图片预览不可用，仍可尝试下载原文件。",
+    previewThumbnail: "当前显示缩略图，仍可尝试下载原图。",
+    closePreview: "收起预览",
+    previousImage: "上一张",
+    nextImage: "下一张",
+    downloadImage: "下载图片",
+    title: "网页素材下载器",
+    heading: "下载视频、原图和音轨",
+    urlLabel: "粘贴链接或分享文字",
+    linkHelp: "一次最多 8 条链接。在下方预览图片、试听音轨，或选择画质下载视频。",
+    scan: "查找素材",
+    scanning: "正在读取网页…",
+    noResults: "这批链接里没有找到可下载的文件。",
+    collection: "素材集合",
+    linkReports: count => `${count} 条链接有处理提示`,
+    linkIssue: (index, source, reason) => `第 ${index} 条${source ? ` · ${source}` : ""} · ${reason}`,
+    too_many_links: max => `每次可以查找 1 到 ${max || 8} 条链接。`,
+    collection_busy: "已有查找任务正在运行，请稍后重试。",
+    provider_dependency: name => `运行电脑还需要安装 ${name}。`,
+    provider_timeout: "解析超时，请稍后重试。",
+    provider_failed: detail => `提取器处理失败${detail ? `（${detail}）` : ""}。`,
+    provider_start_failed: "无法启动提取器进程。",
+    provider_process_failed: code => `提取器进程退出，退出码 ${code}。`,
+    provider_output_invalid: "提取器返回了无法读取的结果。",
+    source_verification: "来源网站要求进行人工访问验证。",
+    source_age_restricted: "来源网站要求验证年龄。",
+    source_login_required: "来源网站要求登录或相应的访问权限。",
+    source_region_restricted: "来源网站返回了地区访问限制。",
+    source_unavailable: "来源网站报告该视频不可用。",
+    source_certificate_failed: "与来源建立 HTTPS 连接时，证书验证失败。",
+    source_tls_failed: "与来源建立 HTTPS 连接时，TLS 握手失败。",
+    source_timeout: "连接来源网站超时。",
+    source_connection_failed: "连接来源网站时连接中断或被拒绝。",
+    provider_javascript: "提取器缺少可用的 JavaScript 运行时或所需脚本组件。",
+    source_no_formats: "来源网站没有返回可下载的视频档位。",
+    route_proxy: "本次使用本机代理",
+    route_direct: "本次使用直连",
+    no_media: "这条链接没有返回可下载的文件。",
+    stream_unsupported: "这个分段流格式目前无法保存。",
+    ffmpeg_required: "需要 FFmpeg",
+    quality: "下载画质",
+    audioTrack: "音轨",
+    audioChannels: count => count === 1 ? "单声道" : count === 2 ? "立体声" : `${count} 声道`,
+    drc: "动态范围压缩",
+    extractAudio: "无损提取",
+    audio_extract_failed: "无法从视频中提取所选音轨。",
+    seekAudio: "播放进度", pauseAudio: "暂停", playAudio: "播放", muteAudio: "静音", unmuteAudio: "取消静音", saveAudio: "下载音轨",
+    listen: "试听",
+    closeListen: "收起试听",
+    preparingAudio: "正在准备试听…",
+    unsupportedAudio: "浏览器无法播放此音轨，可以下载后用播放器打开。",
+    nativeExtractingAudio: "正在提取原始音轨",
+    folderExtractingAudio: (index, count) => `正在提取第 ${index} / ${count} 个文件的音轨…`,
+    ffmpegHint: "合并高清音视频或从视频中提取音轨需要 FFmpeg。",
+    server_outdated: "下载器进程还在运行旧版。请重启服务，再查找素材以使用新版下载功能。",
+    direct_video: "声画合一",
+    direct_source: "直连视频源",
+    separate_audio: "合并音轨",
+    video_only: "仅画面",
+    transcoded: "转码生成",
+    merge_failed: "无法合并原视频和音轨。",
+    transcode_failed: "无法生成所选画质。",
+    truncated: (shown, total) => `发现 ${total} 个素材，显示前 ${shown} 个。`,
+    filterLabel: "文件类型",
+    all: "全部",
+    image: "图片",
+    video: "视频",
+    audio: "音频",
+    file: "文件",
+    filterEmpty: "此类型暂无素材。",
+    select: "选择当前列表",
+    clear: "清除选择",
+    selectItem: name => `选择 ${name}`,
+    selected: number => `已选 ${number} 项`,
+    selectLimit: number => `每次最多选择 ${number} 项。`,
+    download: "下载",
+    downloadItem: name => `下载 ${name}`,
+    downloadSelected: "下载选中",
+    nativeQueued: "等待下载",
+    nativePreparing: "正在准备下载",
+    refreshingSource: "正在从原视频页重新获取所选画质的下载地址",
+    restartingSource: "来源的续传信息发生变化，正在从头读取所选画质",
+    nativeDownloading: data => `已从来源接收 ${sizeLabel(data.bytes)}${data.segmentsTotal ? ` · 分段 ${data.segmentsDone} / ${data.segmentsTotal}` : ""}`,
+    nativeMerging: "正在合并视频和音轨",
+    nativeTranscoding: "正在转换画质",
+    nativeReady: "文件已就绪，已请求浏览器下载。",
+    saveAgain: "重新下载",
+    download_expired: "下载已过期，请再次点击素材卡上的下载。",
+    download_busy: "下载队列已满，请稍后重试。",
+    disk_full: "运行服务的电脑磁盘空间不足。",
+    source_changed: "恢复下载时来源返回了不同的文件，请重新查找素材。",
+    saveFolder: "保存到文件夹",
+    cancelFolder: "取消保存",
+    folderChoosing: "请选择保存文件夹。",
+    retryFolder: "只重试失败项",
+    retryChooseFolder: "重新选择文件夹并重试失败项",
+    folderRetryBatch: (saved, count, active, failed) => `正在重试失败项 · 已补存 ${saved} / ${count} 个文件 · ${active} 个进行中${failed ? ` · ${failed} 个失败` : ""}`,
+    folderRetryDone: (saved, total) => `已补存 ${saved} 个文件，本批累计已保存 ${total} 个。`,
+    folderBatch: (saved, count, active, failed) => `已保存 ${saved} / ${count} 个文件 · ${active} 个进行中${failed ? ` · ${failed} 个失败` : ""}`,
+    folderQueued: "等待下载",
+    folderFileSaved: name => `已保存 · ${name}`,
+    folderRetry: "连接中断，正在重新接收文件…",
+    folderPreparing: (index, count) => `正在准备第 ${index} / ${count} 个文件…`,
+    folderDownloading: (index, count, { bytes, segmentsDone, segmentsTotal }) =>
+      `正在从来源下载第 ${index} / ${count} 个文件 · 已接收 ${sizeLabel(bytes)}${segmentsTotal ? ` · 分段 ${segmentsDone} / ${segmentsTotal}` : ""}`,
+    folderMerging: (index, count) => `正在合并第 ${index} / ${count} 个文件的视频和音频…`,
+    folderTranscoding: (index, count) => `正在转换第 ${index} / ${count} 个文件的画质…`,
+    folderReady: (index, count) => `正在准备写入第 ${index} / ${count} 个文件…`,
+    folderWriting: (index, count, { bytes, total }) =>
+      `正在写入第 ${index} / ${count} 个文件 · ${sizeLabel(bytes)}${total ? ` / ${sizeLabel(total)}` : ""}`,
+    folderFinishing: (index, count) => `正在完成第 ${index} / ${count} 个文件的保存…`,
+    folderCancelling: "正在取消保存…",
+    folderCancelled: count => count ? `已取消保存，已完成的 ${count} 个文件保留在所选文件夹。` : "已取消保存。",
+    folderDone: count => `已保存 ${count} 个文件到所选文件夹。`,
+    folderPartial: (saved, failed) => `已保存 ${saved} 个文件，${failed} 个失败。`,
+    folderError: "无法写入所选文件夹。",
+    folderPermission: "浏览器无法访问所选文件夹，请检查写入权限。",
+    folderNoSpace: "所选文件夹的磁盘空间不足。释放空间或选择其他磁盘后再试。",
+    folderInterrupted: "文件传输中断，请重试。",
+    download_cancelled: "下载已取消。",
+    pack: "打包 ZIP",
+    packing: "正在下载并打包…",
+    saveZip: "保存 ZIP",
+    zipReady: (saved, skipped) => skipped
+      ? `ZIP 已就绪，包含 ${saved} 个文件，另有 ${skipped} 个未下载。详情见压缩包内的记录。`
+      : `ZIP 已就绪，包含 ${saved} 个文件。`,
+    invalid_url: "请输入完整的 HTTP 或 HTTPS 链接。",
+    private_address: "域名或跳转目标解析到了非公网地址。请检查运行下载器的电脑的 DNS 或代理。",
+    reserved_dns_address: "目标地址落在 198.18.0.0/15 保留网段。若使用了代理，请检查 DNS 是否为 Fake-IP 模式。",
+    proxy_failed: "本机 HTTP 代理连接失败。请确认代理已开启，且端口正确。",
+    proxy_dns_failed: "已连接本机代理，但通过代理查询公网 DNS 失败。",
+    proxy_port_unsupported: "代理模式支持 HTTP 和 HTTPS 的标准端口。",
+    dns_failed: "无法解析网站地址。请检查链接和运行电脑的网络连接。",
+    upstream_failed: "读取网站或文件失败。请稍后重试。",
+    upstream_status: status => status === 410
+      ? "来源服务返回 HTTP 410，该地址当前不可用。"
+      : `来源服务返回了 HTTP ${status}。`,
+    page_too_large: "网页源文件过大。可以改用媒体文件直链。",
+    unsupported_page: "这个地址未返回网页或支持的图片、视频文件。",
+    redirect_failed: "链接重定向失败。请使用最终网页地址。",
+    unsupported_encoding: "来源服务器使用了当前版本无法读取的传输编码。",
+    unsupported_media: "来源未返回所选类型的文件。请检查素材链接。",
+    empty_media: "来源文件为空。",
+    expired_scan: "此次查找的结果已过期。请重新查找素材。",
+    too_large: limit => `文件超出了本次下载的容量上限${limit ? `（${limit} MiB）` : ""}。`,
+    invalid_selection: "选择的文件或画质无效，请重新查找。",
+    archive_empty: "所选文件均未能下载。",
+    busy: "已有打包任务正在运行。请稍后重试。",
+    requestError: "请求失败。请检查应用是否仍在运行。",
+  },
+  en: {
+    noClipEncoder: "Preview and captions are available. To encode a video or audio clip, install FFmpeg on the computer running the service.",
+    captionsOnly: "This quality needs FFmpeg to prepare the video. You can still search captions and export a VTT for the selected range.",
+    stoppedEmpty: "Search stopped.",
+    stopScan: "Stop waiting", stoppedScan: "Stopped waiting. Returned items are still available.", interruptedScan: "The connection ended early. Returned items are still available.",
+    scanProgress: (done, count) => `Sources processed ${done} / ${count}`,
+    collectStage: "Find media",
+    prepareStage: "Prepare file",
+    saveStage: "Save file",
+    packStage: "Create ZIP",
+    clipStage: "Export clip",
+    serviceStatus: code => `The download service returned HTTP ${code}. Check that the service is running, then scan again.`,
+    sourceCheckPage: "Open the source page and check that the item is publicly accessible.",
+    sourceCheckFile: "Open the source page and check for an available public download.",
+    sourceNewLink: "Copy a current media link from the source page.",
+    sourceWait: "Try again later.",
+    sourceRetryAfter: seconds => seconds === 0 ? "The source allows another attempt now." : `The source requests a wait of ${seconds} seconds before retrying.`,
+    noResultDetails: "No media was retrieved. See the link details below.",
+
+    subtitle: "Subtitles",
+    originalImage: "Original format",
+    groupNone: "Single folder",
+    groupType: "Media type",
+    groupSite: "Source site",
+    groupDate: "Date",
+    imageDecode: "Your browser could not decode this image. Try the original format.",
+    imageTooLarge: "This image exceeds the conversion limit. Download the original.",
+    imageEncode: "Your browser cannot encode this image format.",
+    measuring: "Reading missing image dimensions…",
+    automaticCaption: "Automatic captions",
+
+    clipAction: "Clip",
+    closeClip: "Close editor",
+    clipHelp: "The selected video is prepared in full. Enter minutes:seconds or seconds. Clips can be up to 5 minutes.",
+    clipStart: "Start",
+    clipEnd: "End",
+    markTime: "Use playhead",
+    previewRange: "Play selection",
+    exportVideo: "Export MP4",
+    exportAudio: "Export audio",
+    openingClip: "Preparing full video…",
+    exportingClip: "Encoding clip…",
+    clipDone: "Clip ready. Download requested.",
+    clipManual: "Preview unavailable for this format. Enter timestamps to export.",
+    clip_range: "Check both timestamps. Select up to 5 minutes within the source.",
+    clip_failed: "Export failed. Check the format or shorten the range.",
+    clip_no_audio: "This video contains no audio track.",
+    clip_large: "Clip exceeds 128 MiB. Shorten the range.",
+    clip_busy: "Another export is running. Try again shortly.",
+    viewImage: "View image",
+    previewImage: name => `Preview image · ${name}`,
+    videoCoverName: name => `Video cover · ${name}`,
+    previewLoading: "Loading image…",
+    previewUnavailable: "Image preview unavailable. You can still try downloading the original.",
+    previewThumbnail: "Showing a thumbnail. You can still try downloading the original.",
+    closePreview: "Close preview",
+    previousImage: "Previous",
+    nextImage: "Next",
+    downloadImage: "Download image",
+    title: "Page Media Saver",
+    heading: "Download videos, images and audio",
+    urlLabel: "Paste links or shared text",
+    linkHelp: "Add up to 8 links. Preview images, listen to audio or choose a video quality below.",
+    scan: "Find media",
+    scanning: "Reading the page…",
+    noResults: "No downloadable files were found in these links.",
+    collection: "Media collection",
+    linkReports: count => `${count} links have processing notes`,
+    linkIssue: (index, source, reason) => `Link ${index}${source ? ` · ${source}` : ""} · ${reason}`,
+    too_many_links: max => `Enter 1 to ${max || 8} links at a time.`,
+    collection_busy: "Other searches are running. Try again shortly.",
+    provider_dependency: name => `Install ${name} on the computer running the app.`,
+    provider_timeout: "The source took too long to respond. Try again shortly.",
+    provider_failed: detail => `The extractor failed${detail ? ` (${detail})` : ""}.`,
+    provider_start_failed: "Could not start the extractor process.",
+    provider_process_failed: code => `The extractor exited with code ${code}.`,
+    provider_output_invalid: "The extractor returned unreadable data.",
+    source_verification: "The source requires human verification.",
+    source_age_restricted: "The source requires age verification.",
+    source_login_required: "The source requires sign-in or access permission.",
+    source_region_restricted: "The source returned a regional access restriction.",
+    source_unavailable: "The source reported that the video is unavailable.",
+    source_certificate_failed: "Certificate verification failed when connecting to the source.",
+    source_tls_failed: "The TLS handshake with the source failed.",
+    source_timeout: "The connection to the source timed out.",
+    source_connection_failed: "The connection to the source was interrupted or refused.",
+    provider_javascript: "The extractor could not find a JavaScript runtime or the required scripts.",
+    source_no_formats: "The source returned no downloadable video formats.",
+    route_proxy: "Using local proxy",
+    route_direct: "Using direct connection",
+    no_media: "This link did not return any downloadable files.",
+    stream_unsupported: "This segmented stream format could not be saved.",
+    ffmpeg_required: "Requires FFmpeg",
+    quality: "Download quality",
+    audioTrack: "Audio track",
+    audioChannels: count => count === 1 ? "Mono" : count === 2 ? "Stereo" : `${count} channels`,
+    drc: "Dynamic range compression",
+    extractAudio: "Lossless extraction",
+    audio_extract_failed: "Could not extract the selected audio track.",
+    seekAudio: "Playback position", pauseAudio: "Pause", playAudio: "Play", muteAudio: "Mute", unmuteAudio: "Unmute", saveAudio: "Save audio",
+    listen: "Listen",
+    closeListen: "Close player",
+    preparingAudio: "Preparing audio…",
+    unsupportedAudio: "Your browser could not play this track. Download it to open it in a media player.",
+    nativeExtractingAudio: "Extracting the original audio track",
+    folderExtractingAudio: (index, count) => `Extracting the audio track for file ${index} of ${count}…`,
+    ffmpegHint: "FFmpeg is needed to merge high-quality video and audio or extract an audio track from a video.",
+    server_outdated: "The server is running an older version. Restart the Python service and find media again.",
+    direct_video: "Video + audio",
+    direct_source: "Direct video source",
+    separate_audio: "Merge audio",
+    video_only: "Video only",
+    transcoded: "Re-encoded",
+    merge_failed: "Could not combine the original video and audio tracks.",
+    transcode_failed: "Could not generate the selected quality.",
+    truncated: (shown, total) => `Found ${total} items. Showing the first ${shown}.`,
+    filterLabel: "File type",
+    all: "All",
+    image: "Images",
+    video: "Videos",
+    audio: "Audio",
+    file: "Files",
+    filterEmpty: "There are no items of this type.",
+    select: "Select visible items",
+    clear: "Clear selection",
+    selectItem: name => `Select ${name}`,
+    selected: number => `${number} selected`,
+    selectLimit: number => `Select up to ${number} files at a time.`,
+    download: "Save",
+    downloadItem: name => `Save ${name}`,
+    downloadSelected: "Download selected",
+    nativeQueued: "Waiting to download",
+    nativePreparing: "Preparing download",
+    refreshingSource: "Getting a fresh download URL for the selected quality",
+    restartingSource: "The source changed during transfer. Preparing the selected quality from the beginning.",
+    nativeDownloading: data => `Received ${sizeLabel(data.bytes)} from the source${data.segmentsTotal ? ` · ${data.segmentsDone} of ${data.segmentsTotal} segments` : ""}`,
+    nativeMerging: "Combining video and audio",
+    nativeTranscoding: "Converting quality",
+    nativeReady: "File ready. Download requested from your browser.",
+    saveAgain: "Download again",
+    download_expired: "This download has expired. Click the download button on the item again.",
+    download_busy: "The download queue is full. Try again shortly.",
+    disk_full: "The computer running the server is out of disk space.",
+    source_changed: "The source file changed during recovery. Find media again.",
+    saveFolder: "Save to folder",
+    cancelFolder: "Cancel save",
+    folderChoosing: "Choose a folder to save to.",
+    retryFolder: "Retry failed files",
+    retryChooseFolder: "Choose a folder and retry failed files",
+    folderRetryBatch: (saved, count, active, failed) => `Retrying failed files · ${saved} of ${count} saved · ${active} in progress${failed ? ` · ${failed} failed` : ""}`,
+    folderRetryDone: (saved, total) => `Saved ${saved} files on retry, ${total} saved in this batch.`,
+    folderBatch: (saved, count, active, failed) => `${saved} of ${count} files saved · ${active} in progress${failed ? ` · ${failed} failed` : ""}`,
+    folderQueued: "Queued",
+    folderFileSaved: name => `Saved · ${name}`,
+    folderRetry: "Connection interrupted. Retrying the file…",
+    folderPreparing: (index, count) => `Preparing file ${index} of ${count}…`,
+    folderDownloading: (index, count, { bytes, segmentsDone, segmentsTotal }) =>
+      `Downloading file ${index} of ${count} from the source · ${sizeLabel(bytes)} received${segmentsTotal ? ` · ${segmentsDone} of ${segmentsTotal} segments` : ""}`,
+    folderMerging: (index, count) => `Combining the video and audio for file ${index} of ${count}…`,
+    folderTranscoding: (index, count) => `Re-encoding file ${index} of ${count} at the selected quality…`,
+    folderReady: (index, count) => `Preparing to write file ${index} of ${count}…`,
+    folderWriting: (index, count, { bytes, total }) =>
+      `Writing file ${index} of ${count} · ${sizeLabel(bytes)}${total ? ` / ${sizeLabel(total)}` : ""}`,
+    folderFinishing: (index, count) => `Finishing file ${index} of ${count}…`,
+    folderCancelling: "Cancelling save…",
+    folderCancelled: count => count ? `Save cancelled. ${count} completed files remain in the selected folder.` : "Save cancelled.",
+    folderDone: count => `Saved ${count} files to the selected folder.`,
+    folderPartial: (saved, failed) => `Saved ${saved} files, ${failed} failed.`,
+    folderError: "Could not write to the selected folder.",
+    folderPermission: "The browser cannot access the selected folder. Check its write permissions.",
+    folderNoSpace: "Free some space on the destination drive or choose another drive.",
+    folderInterrupted: "The file transfer was interrupted. Try again.",
+    download_cancelled: "The download was cancelled.",
+    pack: "Make ZIP",
+    packing: "Downloading files and making the ZIP…",
+    saveZip: "Save ZIP",
+    zipReady: (saved, skipped) => skipped
+      ? `ZIP ready with ${saved} files and ${skipped} skipped. See the notes in the ZIP.`
+      : `ZIP ready with ${saved} files.`,
+    invalid_url: "Enter a full HTTP or HTTPS link.",
+    private_address: "The address or a redirect resolved to a non-public IP. Check DNS or proxy settings on the host computer.",
+    reserved_dns_address: "The destination is in the reserved 198.18.0.0/15 range. Check whether your proxy uses Fake-IP DNS.",
+    proxy_failed: "Could not connect through the local HTTP proxy. Check whether it is running and verify the port.",
+    proxy_dns_failed: "The local proxy connected, but the public DNS lookup through it failed.",
+    proxy_port_unsupported: "Proxy mode supports the standard HTTP and HTTPS ports.",
+    dns_failed: "Could not resolve the address. Check the link and your host computer's connection.",
+    upstream_failed: "Could not read the site or file. Try again shortly.",
+    upstream_status: status => status === 410
+      ? "The source returned HTTP 410. This address is currently unavailable."
+      : `The source returned HTTP ${status}.`,
+    page_too_large: "The page source is too large. Try using a direct media URL.",
+    unsupported_page: "The address did not return a web page or a supported image or video.",
+    redirect_failed: "Could not follow the link. Try using the final page address.",
+    unsupported_encoding: "The source used an unsupported transfer encoding.",
+    unsupported_media: "The source did not return the selected media type. Check the media link.",
+    empty_media: "The source file was empty.",
+    expired_scan: "These results have expired. Find media again.",
+    too_large: limit => `The file exceeded the download limit${limit ? ` (${limit} MiB)` : ""}.`,
+    invalid_selection: "The file or quality selection is invalid. Find media again.",
+    archive_empty: "None of the selected files could be saved.",
+    busy: "Other ZIP requests are running. Try again shortly.",
+    requestError: "The request failed. Check that the app is still running.",
+  },
+};
+
+const element = id => document.getElementById(id);
+const form = element("scan-form");
+const scanStatus = element("scan-status");
+const archiveStatus = element("archive-status");
+const filters = [...document.querySelectorAll("[data-filter]")];
+const selected = new Set();
+const chosenFormats = new Map();
+const saveArchive = element("save-archive");
+const folderButton = element("save-folder");
+const folderTransfer = element("folder-transfer");
+const folderStatus = element("folder-status");
+const folderProgress = element("folder-progress");
+const folderFiles = element("folder-files");
+const cancelFolder = element("cancel-folder");
+const retryFolder = element("retry-folder");
+const downloadButton = element("download-selected");
+const canPickFolder = typeof window.showDirectoryPicker === "function";
+folderButton.hidden = !canPickFolder;
+if (globalThis.matchMedia?.("(max-width:760px)").matches) element("preferences").open = false;
+let language = "zh";
+let view = "all";
+let results = null;
+let reports = [];
+let networkRoute = "";
+let archiveRequest = null;
+let folderJob = null;
+let folderFailures = null;
+let isScanning = false;
+let scanController = null;
+let activeAudioPreview = null;
+let previewedImage = null;
+
+function t(key, ...args) {
+  const value = strings[language][key] ?? strings[language].requestError;
+  return typeof value === "function" ? value(...args) : value;
+}
+
+function messageText(key, args, stage) {
+  if (!key) return "";
+  const reason = t(key, ...args);
+  if (!stage) return reason;
+  let hint;
+  if (key === "upstream_status") {
+    const code = Number(args[0]);
+    if (code === 401 || code === 403) hint = stage === "collectStage" ? "sourceCheckPage" : "sourceCheckFile";
+    else if (code === 404 || code === 410) hint = "sourceNewLink";
+    else if (code === 429 || code >= 500) hint = "sourceWait";
+  }
+  const delay = args[1];
+  if (key === "upstream_status" && [429, 503].includes(Number(args[0])) && Number.isSafeInteger(delay) && delay >= 0) {
+    return t(stage) + " · " + reason + " " + t("sourceRetryAfter", delay);
+  }
+  return t(stage) + " · " + reason + (hint ? " " + t(hint) : "");
+}
+
+function status(target, key, args = [], error = false, stage = "") {
+  target.dataset.message = key || "";
+  target.dataset.arguments = JSON.stringify(args);
+  if (stage) target.dataset.stage = stage;
+  else delete target.dataset.stage;
+  target.textContent = messageText(key, args, stage);
+  target.classList.toggle("error", error);
+}
+
+function issueArgs(issue) {
+  return Number.isSafeInteger(issue?.retryAfter) ? [issue.detail, issue.retryAfter] : [issue?.detail];
+}
+
+function showError(target, error, stage = "prepareStage") {
+  if (error?.error === "archive_empty" && error.detail?.error) {
+    error = error.detail;
+    stage = "prepareStage";
+  }
+  status(target, error?.error || "requestError", issueArgs(error), true, error?.stage || stage);
+}
+
+async function responseProblem(response) {
+  const problem = await response.json().catch(() => null);
+  return typeof problem?.error === "string" ? problem : {error: "serviceStatus", detail: response.status};
+}
+
+async function request(path, body, signal) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) throw await responseProblem(response);
+  return response;
+}
+
+function resetArchive() {
+  if (!saveArchive.hidden) URL.revokeObjectURL(saveArchive.href);
+  saveArchive.removeAttribute("href");
+  saveArchive.hidden = true;
+  if (!archiveRequest) status(archiveStatus);
+}
+
+function visibleItems() {
+  const width = Number(element("min-width").value) || 0;
+  const height = Number(element("min-height").value) || 0;
+  return results.items.filter(item => (view === "all" || item.kind === view)
+    && ((!width && !height) || window.ImageTools.matchesSize(item, width, height)));
+}
+
+let dimensionJob = null;
+
+function selectedImageFormat() {
+  return element("image-format").value || "original";
+}
+
+async function convertedImageFile(item, format, signal, sourceUrl = fileUrl(item, 0)) {
+  const response = await fetch(sourceUrl, { signal });
+  if (!response.ok) throw await responseProblem(response);
+  if (Number(response.headers.get("Content-Length")) > 64 * 1024 * 1024) throw {error: "imageTooLarge"};
+  const blob = await window.ImageTools.convert(await response.blob(), format, signal);
+  return {blob, name: window.ImageTools.filename(responseFilename(response), format)};
+}
+
+async function refreshImageFilter(keepCards = false) {
+  dimensionJob?.abort();
+  const info = element("dimension-status");
+  status(info);
+  if (!results) return;
+  renderGallery(keepCards === true);
+  if (!(Number(element("min-width").value) > 0 || Number(element("min-height").value) > 0)) return;
+  const controller = new AbortController();
+  dimensionJob = controller;
+  const current = results;
+  status(info, "measuring");
+  try {
+    await window.ImageTools.measureMissing(current.items, item => `/api/preview/${current.scan}/${item.id}`, controller.signal);
+    if (!controller.signal.aborted && current === results) {
+      renderGallery(true);
+      const unknown = current.items.filter(item => item.kind === "image" && !(item.width && item.height)).length;
+      status(info);
+      if (unknown) info.textContent = language === "zh" ? `${unknown} 张图片尺寸未知，未计入筛选。` : `${unknown} images have unknown dimensions and are excluded.`;
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) showError(info, error);
+  }
+}
+
+for (const id of ["min-width", "min-height"]) element(id).addEventListener("change", refreshImageFilter);
+
+function canSave(format) {
+  return results?.ffmpeg || (!format.merge && !format.transcode && !format.extractAudio);
+}
+
+function itemFormats(item) {
+  return item.variants?.length ? item.variants : [item];
+}
+
+function formatIndex(item) {
+  if (chosenFormats.has(item.id)) return chosenFormats.get(item.id);
+  const formats = itemFormats(item);
+  const original = formats.findIndex(format => !format.videoOnly && !format.transcode && canSave(format));
+  return original >= 0 ? original : Math.max(0, formats.findIndex(canSave));
+}
+
+function downloadable(item) {
+  return canSave(itemFormats(item)[formatIndex(item)]);
+}
+
+function fileUrl(item, index) {
+  return `/api/file/${results.scan}/${item.id}?format=${index}`;
+}
+
+function selectedFiles() {
+  return results.items.filter(item => selected.has(item.id)).map(item => {
+    const index = formatIndex(item);
+    return { item, index, url: fileUrl(item, index) };
+  });
+}
+
+function formatLabel(item, format) {
+  if (item.kind === "audio") {
+    let trackLanguage = format.language;
+    if (trackLanguage && trackLanguage !== "und") {
+      try { trackLanguage = new Intl.DisplayNames([language], { type: "language" }).of(trackLanguage); }
+      catch { /* Keep a source-specific language tag as supplied. */ }
+    } else {
+      trackLanguage = "";
+    }
+    const codec = /^mp4a\.40\./i.test(format.codec) ? "AAC" : format.codec?.toUpperCase();
+    return [
+      trackLanguage, format.format || t("audioTrack"), codec && codec !== format.format && codec,
+      format.bitrate && `${format.bitrate} kb/s`, format.audioChannels && t("audioChannels", format.audioChannels),
+      format.drc && t("drc"), format.extractAudio && t("extractAudio"), !canSave(format) && t("ffmpeg_required"),
+    ].filter(Boolean).join(" · ");
+  }
+  const quality = item.kind === "image" && format.width && format.height
+    ? `${format.width} × ${format.height}` : item.kind === "video" && format.height ? `${format.height}p` : "";
+  return [
+    quality,
+    format.format || t(item.kind),
+    format.directSource && t("direct_source"),
+    format.directSource && format.merge && t("separate_audio"),
+    format.transcode && t("transcoded"),
+    format.videoOnly && t("video_only"),
+    format.direct && t("direct_video"),
+    !canSave(format) && t("ffmpeg_required"),
+  ].filter(Boolean).join(" · ");
+}
+
+function renderGallery(keepCards = false, preserveEditor = false) {
+  if (!results) return;
+  if (!keepCards) {
+    if (!preserveEditor) closeClip();
+    closeAudioPreview();
+  }
+  const items = visibleItems();
+  const counts = { all: results.items.length, image: 0, video: 0, audio: 0, subtitle: 0, file: 0 };
+  for (const item of results.items) counts[item.kind]++;
+  element("page-title").textContent = results.title || t("collection");
+  for (const button of filters) {
+    const key = button.dataset.filter;
+    button.textContent = `${t(key)} ${counts[key]}`;
+    button.setAttribute("aria-pressed", String(key === view));
+  }
+  const gallery = element("gallery");
+  if (keepCards) {
+    // New scan snapshots only append IDs. Keep existing players, buttons and focus intact.
+    const displayed = new Set([...gallery.children].map(card => Number(card.dataset.assetId)));
+    for (const item of items) {
+      if (!displayed.has(item.id)) gallery.append(mediaCard(item));
+    }
+  } else {
+    gallery.replaceChildren(...items.map(mediaCard));
+  }
+  if (previewedImage) {
+    if (items.includes(previewedImage)) renderImageViewer();
+    else closeImageViewer(false);
+  }
+  element("filter-empty").hidden = items.length > 0;
+  element("ffmpeg-hint").hidden = !items.some(item => itemFormats(item).some(format => !canSave(format)));
+  updateSelection();
+}
+
+function imageTitle(item) {
+  return item.purpose === "cover" ? t("videoCoverName", item.name) : item.name;
+}
+
+function renderImageViewer() {
+  const item = previewedImage;
+  const images = visibleItems().filter(entry => entry.kind === "image");
+  const position = images.indexOf(item);
+  const panel = element("image-viewer");
+  panel.hidden = false;
+  element("viewer-title").textContent = imageTitle(item);
+  element("viewer-position").textContent = `${position + 1} / ${images.length}`;
+  element("viewer-prev").hidden = element("viewer-next").hidden = images.length < 2;
+  element("viewer-prev").disabled = position === 0;
+  element("viewer-next").disabled = position === images.length - 1;
+  for (const trigger of document.querySelectorAll(".image-trigger")) {
+    trigger.setAttribute("aria-expanded", String(trigger.id === `image-trigger-${item.id}`));
+  }
+  const stage = element("viewer-image-stage");
+  const path = `/api/preview/${results.scan}/${item.id}`;
+  let image = stage.firstElementChild;
+  const update = state => {
+    if (stage.firstElementChild !== image) return;
+    image.dataset.state = state;
+    image.hidden = state !== "ready";
+    element("viewer-status").textContent = state === "ready" ? (image.dataset.thumbnail ? t("previewThumbnail") : "")
+      : t(state === "failed" ? "previewUnavailable" : "previewLoading");
+    element("viewer-dimensions").textContent = state === "ready"
+      ? `${image.naturalWidth} × ${image.naturalHeight}` : "";
+  };
+  if (image?.dataset.original === path) {
+    image.alt = imageTitle(item);
+    update(image.dataset.state);
+    return;
+  }
+  image = document.createElement("img");
+  image.dataset.original = path;
+  image.alt = imageTitle(item);
+  image.decoding = "async";
+  image.addEventListener("load", () => update("ready"), { once: true });
+  image.addEventListener("error", () => {
+    if (stage.firstElementChild !== image) return;
+    if (item.previewThumbnail && !image.dataset.thumbnail) {
+      image.dataset.thumbnail = "true";
+      image.src = path + "?thumbnail=1";
+    } else {
+      update("failed");
+    }
+  });
+  stage.replaceChildren(image);
+  update("loading");
+  image.src = path;
+}
+
+function closeImageViewer(returnFocus) {
+  if (!previewedImage) return;
+  const trigger = element(`image-trigger-${previewedImage.id}`);
+  previewedImage = null;
+  element("image-viewer").hidden = true;
+  const stage = element("viewer-image-stage");
+  stage.firstElementChild?.removeAttribute("src");
+  stage.replaceChildren();
+  trigger?.setAttribute("aria-expanded", "false");
+  if (returnFocus) trigger?.focus();
+}
+
+function moveImagePreview(offset) {
+  const images = visibleItems().filter(item => item.kind === "image");
+  const next = images[images.indexOf(previewedImage) + offset];
+  if (next) {
+    const control = document.activeElement;
+    previewedImage = next;
+    renderImageViewer();
+    if (control?.disabled) element("image-viewer").focus({ preventScroll: true });
+  }
+}
+
+element("viewer-prev").addEventListener("click", () => moveImagePreview(-1));
+element("viewer-next").addEventListener("click", () => moveImagePreview(1));
+element("viewer-close").addEventListener("click", () => closeImageViewer(true));
+element("viewer-download").addEventListener("click", () => {
+  const item = previewedImage;
+  if (item) startBrowserDownloads([{ item, url: fileUrl(item, formatIndex(item)) }]);
+});
+element("image-viewer").addEventListener("keydown", event => {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === "Escape") closeImageViewer(true);
+  else if (event.key === "ArrowLeft") moveImagePreview(-1);
+  else if (event.key === "ArrowRight") moveImagePreview(1);
+  else return;
+  event.preventDefault();
+});
+
+function renderReports() {
+  const affected = reports.filter(source => source.issues.length);
+  element("link-reports").hidden = affected.length === 0;
+  const summary = t("linkReports", affected.length);
+  element("link-report-summary").textContent = networkRoute
+    ? `${summary} · ${t(`route_${networkRoute}`)}` : summary;
+  const entries = affected.flatMap(source => {
+    const reasons = new Set(source.issues.map(issue => messageText(issue.error, issueArgs(issue), "collectStage")));
+    return Array.from(reasons, reason => {
+      const entry = document.createElement("li");
+      entry.textContent = t("linkIssue", source.index, source.host, reason);
+      return entry;
+    });
+  });
+  element("link-report-list").replaceChildren(...entries);
+}
+
+function closeAudioPreview() {
+  activeAudioPreview?.close();
+}
+
+function playbackTime(seconds) {
+  if (!Number.isFinite(seconds)) return "–:––";
+  const total = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(total / 60);
+  const tail = String(total % 60).padStart(2, "0");
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${tail}` : `${minutes}:${tail}`;
+}
+
+function audioTransport(player, onError) {
+  const panel = document.createElement("div");
+  panel.className = "audio-transport";
+  const play = document.createElement("button");
+  const mute = document.createElement("button");
+  play.type = mute.type = "button";
+  play.className = "audio-play";
+  mute.className = "audio-mute";
+  const time = document.createElement("span");
+  time.className = "audio-time";
+  const seek = document.createElement("input");
+  seek.className = "audio-seek";
+  seek.type = "range";
+  seek.min = "0";
+  seek.step = "1";
+  seek.setAttribute("aria-label", t("seekAudio"));
+  let scrubbing = false;
+  function updateButtons() {
+    const playing = !player.paused && !player.ended;
+    play.textContent = playing ? "Ⅱ" : "▶";
+    play.title = t(playing ? "pauseAudio" : "playAudio");
+    play.setAttribute("aria-label", play.title);
+    mute.textContent = t(player.muted ? "unmuteAudio" : "muteAudio");
+  }
+  function updatePosition() {
+    const length = player.duration;
+    seek.disabled = !Number.isFinite(length) || length <= 0;
+    seek.max = String(seek.disabled ? 1 : Math.ceil(length));
+    const position = scrubbing ? Number(seek.value) : player.currentTime || 0;
+    if (!scrubbing) seek.value = String(Math.round(position));
+    time.textContent = playbackTime(position) + " / " + playbackTime(length);
+    seek.setAttribute("aria-valuetext", time.textContent);
+  }
+  play.addEventListener("click", () => {
+    if (player.paused || player.ended) player.play().catch(error => { if (error.name !== "AbortError") onError(); });
+    else player.pause();
+  });
+  mute.addEventListener("click", () => { player.muted = !player.muted; });
+  seek.addEventListener("input", () => { scrubbing = true; updatePosition(); });
+  seek.addEventListener("change", () => {
+    if (!seek.disabled) player.currentTime = Math.min(Number(seek.value), player.duration);
+    scrubbing = false;
+    updatePosition();
+  });
+  for (const event of ["blur", "pointercancel"]) seek.addEventListener(event, () => { scrubbing = false; updatePosition(); });
+  for (const event of ["loadedmetadata", "durationchange", "timeupdate", "seeked"]) player.addEventListener(event, updatePosition);
+  for (const event of ["play", "pause", "ended", "volumechange"]) player.addEventListener(event, updateButtons);
+  updatePosition();
+  updateButtons();
+  panel.append(play, time, mute, seek);
+  return panel;
+}
+
+function audioPreviewButton(item, content) {
+  const button = document.createElement("button");
+  button.className = "quiet audio-listen";
+  button.type = "button";
+  const preview = document.createElement("div");
+  preview.className = "audio-preview";
+  preview.id = `audio-preview-${item.id}`;
+  const message = document.createElement("p");
+  message.className = "status audio-status";
+  message.setAttribute("role", "status");
+  preview.append(message);
+  content.append(preview);
+  button.setAttribute("aria-controls", preview.id);
+  function toggle(expanded) {
+    button.textContent = t(expanded ? "closeListen" : "listen");
+    button.setAttribute("aria-label", `${button.textContent} · ${item.name}`);
+    button.setAttribute("aria-expanded", String(expanded));
+  }
+  toggle(false);
+  button.addEventListener("click", async () => {
+    const alreadyOpen = activeAudioPreview?.itemId === item.id;
+    closeAudioPreview();
+    if (alreadyOpen) return;
+    const controller = new AbortController();
+    const player = document.createElement("audio");
+    const controls = audioTransport(player, playbackError);
+    controls.hidden = true;
+    player.hidden = true;
+    player.setAttribute("aria-label", `${t("audioTrack")} · ${item.name}`);
+    preview.append(player, controls);
+    let prepared;
+    const session = { itemId: item.id, close() {
+      activeAudioPreview = null;
+      controller.abort();
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+      player.remove();
+      controls.remove();
+      void prepared?.release();
+      toggle(false);
+      status(message);
+    } };
+    activeAudioPreview = session;
+    controls.addEventListener("keydown", event => {
+      if (event.key === "Escape") { session.close(); button.focus(); }
+    });
+    toggle(true);
+    status(message, "preparingAudio");
+    function playbackError() {
+      if (activeAudioPreview !== session) return;
+      session.close();
+      status(message, "unsupportedAudio", [], true);
+    }
+    try {
+      prepared = await prepareDownload(fileUrl(item, formatIndex(item)), controller.signal, (stage, progress) => {
+        if (!controller.signal.aborted && stage === "folderDownloading") status(message, "nativeDownloading", [progress]);
+      });
+      if (controller.signal.aborted) {
+        void prepared.release();
+        return;
+      }
+      player.addEventListener("error", playbackError, { once: true });
+      controls.hidden = false;
+      const url = new URL(prepared.url, location.href);
+      url.searchParams.set("inline", "1");
+      player.src = url.href;
+      status(message);
+      try { await player.play(); }
+      catch (error) { if (error.name !== "NotAllowedError" && error.name !== "AbortError") playbackError(); }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      session.close();
+      showError(message, error);
+    }
+  });
+  return button;
+}
+
+let clipSession = null;
+
+function parseClipTime(text) {
+  const parts = text.trim().split(":");
+  if (parts.length > 3 || !parts.every((part, i) => (i === parts.length - 1
+    ? /^\d{1,8}(?:\.\d{1,3})?$/ : /^\d{1,5}$/).test(part) && (i === 0 || Number(part) < 60))) return NaN;
+  return Math.round(parts.reduce((total, part) => total * 60 + Number(part), 0) * 1000);
+}
+
+function markClipTime(seconds) {
+  const ms = Math.round(seconds * 1000);
+  const fraction = String(ms % 1000).padStart(3, "0").replace(/0+$/, "");
+  return playbackTime(ms / 1000) + (fraction ? "." + fraction : "");
+}
+
+function closeClip(focus = false) {
+  if (!clipSession) return;
+  const session = clipSession;
+  clipSession = null;
+  window.ClipCaptions?.close();
+  session.controller.abort();
+  const player = element("clip-player");
+  player.pause();
+  player.onloadedmetadata = player.onerror = player.ontimeupdate = player.onpause = null;
+  player.removeAttribute("src");
+  player.load();
+  session.prepared?.release();
+  if (session.objectUrl) URL.revokeObjectURL(session.objectUrl);
+  clearInterval(session.keepAlive);
+  element("clip-editor").hidden = true;
+  if (focus) session.trigger.focus();
+}
+
+async function openClip(item, trigger) {
+  closeClip();
+  closeAudioPreview();
+  const controller = new AbortController();
+  const session = { item, trigger, controller };
+  clipSession = session;
+  window.ClipCaptions?.open(item);
+  const panel = element("clip-editor"), player = element("clip-player"), message = element("clip-state");
+  panel.hidden = false;
+  element("clip-title").textContent = item.name;
+  element("clip-result").hidden = player.hidden = true;
+  element("clip-start").value = "0:00";
+  element("clip-end").value = "0:15";
+  for (const id of ["clip-in", "clip-out", "clip-preview", "clip-video", "clip-audio"]) element(id).disabled = true;
+  status(message, "openingClip");
+  panel.scrollIntoView({block: "start"});
+  element("clip-close").focus({preventScroll:true});
+  try {
+    const index = formatIndex(item);
+    const format = itemFormats(item)[index];
+    if (!canSave(format)) {
+      status(message, "captionsOnly");
+      return;
+    }
+    session.noAudio = Boolean(format.videoOnly);
+    const prepared = await prepareDownload(fileUrl(item, index), controller.signal, (stage, progress) => {
+      if (clipSession === session) status(message, nativeProgress[stage] || "openingClip", [progress]);
+    });
+    if (clipSession !== session) { prepared.release(); return; }
+    session.prepared = prepared;
+    session.keepAlive = setInterval(() => fetch(prepared.ticket, {signal: controller.signal}).catch(() => {}), 60000);
+    element("clip-video").disabled = !results.ffmpeg;
+    element("clip-audio").disabled = !results.ffmpeg || session.noAudio;
+    player.onloadedmetadata = () => {
+      if (clipSession !== session || !Number.isFinite(player.duration)) return;
+      window.ClipCaptions?.seekWhenReady();
+      if (element("clip-end").value === "0:15") element("clip-end").value = markClipTime(Math.min(15, player.duration));
+      element("clip-in").disabled = element("clip-out").disabled = element("clip-preview").disabled = false;
+    };
+    player.onerror = () => {
+      if (clipSession !== session) return;
+      element("clip-in").disabled = element("clip-out").disabled = element("clip-preview").disabled = true;
+      status(message, "clipManual");
+    };
+    player.ontimeupdate = () => {
+      if (session.previewEnd != null && player.currentTime >= session.previewEnd) {
+        const end = session.previewEnd;
+        session.previewEnd = null;
+        player.pause();
+        player.currentTime = end;
+      }
+    };
+    player.onpause = () => { session.previewEnd = null; };
+    player.hidden = false;
+    player.src = prepared.url + "?inline=1";
+    status(message, results.ffmpeg ? null : "noClipEncoder");
+  } catch (error) { if (clipSession === session) showError(message, error); }
+}
+
+function selectedClipRange() {
+  const startMs = parseClipTime(element("clip-start").value);
+  const endMs = parseClipTime(element("clip-end").value);
+  const duration = element("clip-player").duration;
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs || endMs-startMs > 300000
+      || (Number.isFinite(duration) && endMs > Math.ceil(duration*1000))) {
+    status(element("clip-state"), "clip_range", [], true);
+    return null;
+  }
+  return { startMs, endMs };
+}
+
+async function exportClip(mode) {
+  const session = clipSession;
+  if (!session?.prepared || session.exporting || !results.ffmpeg) return;
+  const range = selectedClipRange();
+  if (!range) return;
+  const message = element("clip-state");
+  session.exporting = true;
+  element("clip-video").disabled = element("clip-audio").disabled = true;
+  element("clip-result").hidden = true;
+  status(message, "exportingClip");
+  try {
+    const response = await request(session.prepared.ticket.replace("/api/prepared/", "/api/clip/"),
+      { ...range, mode }, session.controller.signal);
+    const blob = await response.blob();
+    if (clipSession !== session) return;
+    if (session.objectUrl) URL.revokeObjectURL(session.objectUrl);
+    session.objectUrl = URL.createObjectURL(blob);
+    const link = element("clip-result");
+    link.href = session.objectUrl;
+    link.download = exportPath({item: session.item, rules: exportSettings(), ordinal: 1}, responseFilename(response)).name;
+    link.hidden = false;
+    link.click();
+    status(message, "clipDone");
+  } catch (error) { if (clipSession === session) showError(message, error, "clipStage"); }
+  finally {
+    if (clipSession === session) {
+      session.exporting = false;
+      element("clip-video").disabled = false;
+      element("clip-audio").disabled = session.noAudio;
+    }
+  }
+}
+
+element("clip-preview").addEventListener("click", async () => {
+  const session = clipSession;
+  if (!session?.prepared) return;
+  const range = selectedClipRange();
+  if (!range) return;
+  const player = element("clip-player");
+  player.currentTime = range.startMs / 1000;
+  session.previewEnd = range.endMs / 1000;
+  try { await player.play(); } catch {
+    if (clipSession === session) status(element("clip-state"), "clipManual");
+  }
+});
+
+element("clip-close").addEventListener("click", () => closeClip(true));
+for (const [button, field] of [["clip-in","clip-start"], ["clip-out","clip-end"]]) {
+  element(button).addEventListener("click", () => { element(field).value = markClipTime(element("clip-player").currentTime); });
+}
+for (const mode of ["video", "audio"]) element("clip-" + mode).addEventListener("click", () => exportClip(mode));
+
+function mediaCard(item) {
+  const card = document.createElement("article");
+  card.className = "asset";
+  card.dataset.assetId = item.id;
+  card.dataset.kind = item.kind;
+  const isImage = item.kind === "image";
+  const preview = document.createElement(isImage ? "button" : "div");
+  preview.className = "asset-preview";
+  const kind = document.createElement("span");
+  kind.textContent = t(item.kind);
+  kind.setAttribute("aria-hidden", "true");
+  preview.append(kind);
+  if (item.preview) {
+    const image = document.createElement("img");
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+    const source = `/api/preview/${results.scan}/${item.posterImageId ?? item.id}`;
+    let useThumbnail = isImage && item.previewThumbnail;
+    image.addEventListener("error", () => {
+      if (useThumbnail) {
+        useThumbnail = false;
+        image.src = source;
+      } else {
+        image.remove();
+      }
+    });
+    image.src = useThumbnail ? source + "?thumbnail=1" : source;
+    preview.append(image);
+  }
+  if (isImage) {
+    preview.type = "button";
+    preview.classList.add("image-trigger");
+    preview.id = `image-trigger-${item.id}`;
+    preview.setAttribute("aria-label", t("previewImage", imageTitle(item)));
+    preview.setAttribute("aria-controls", "image-viewer");
+    preview.setAttribute("aria-expanded", "false");
+    const caption = document.createElement("span");
+    caption.className = "preview-caption";
+    caption.textContent = t("viewImage");
+    preview.append(caption);
+    preview.addEventListener("click", () => {
+      if (previewedImage === item) {
+        closeImageViewer(true);
+        return;
+      }
+      previewedImage = item;
+      renderImageViewer();
+      const panel = element("image-viewer");
+      panel.focus({ preventScroll: true });
+      panel.scrollIntoView({ block: "start" });
+    });
+  }
+
+  const label = document.createElement("label");
+  label.className = "select-asset";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.setAttribute("aria-label", t("selectItem", item.name));
+  box.dataset.item = item.id;
+  box.addEventListener("change", () => {
+    if (box.checked && selected.size >= results.maxBatch) {
+      box.checked = false;
+      status(archiveStatus, "selectLimit", [results.maxBatch]);
+      return;
+    }
+    if (box.checked) selected.add(item.id);
+    else selected.delete(item.id);
+    resetArchive();
+    updateSelection();
+  });
+  label.append(box);
+
+  const content = document.createElement("div");
+  content.className = "asset-content";
+  const name = document.createElement("p");
+  name.className = "asset-name";
+  name.textContent = isImage ? imageTitle(item) : item.name;
+  name.title = name.textContent;
+  const host = document.createElement("p");
+  host.className = "asset-host";
+  host.textContent = [item.kind === "audio" && t("audioTrack"), item.kind === "subtitle" && [item.language, item.format, item.automatic && t("automaticCaption")].filter(Boolean).join(" · "), item.platform || item.host].filter(Boolean).join(" · ");
+  host.title = item.host;
+  const footer = document.createElement("div");
+  footer.className = "asset-footer";
+  const save = document.createElement("button");
+  save.className = "save-file";
+  save.type = "button";
+  save.addEventListener("click", () => startBrowserDownloads([{ item, url: fileUrl(item, formatIndex(item)) }]));
+  const formats = itemFormats(item);
+  const index = formatIndex(item);
+  content.append(name, host);
+  if (formats.length > 1) {
+    const quality = document.createElement("select");
+    quality.className = "quality";
+    quality.setAttribute("aria-label", `${t(item.kind === "audio" ? "audioTrack" : "quality")} · ${item.name}`);
+    for (const [index, format] of formats.entries()) {
+      const option = document.createElement("option");
+      option.value = String(index);
+      option.textContent = formatLabel(item, format);
+      option.disabled = !canSave(format);
+      quality.append(option);
+    }
+    quality.value = String(index);
+    quality.addEventListener("change", () => {
+      const index = Number(quality.value);
+      if (activeAudioPreview?.itemId === item.id) closeAudioPreview();
+      if (clipSession?.item.id === item.id) closeClip();
+      chosenFormats.set(item.id, index);
+      updateFormat(index);
+      if (!canSave(formats[index])) selected.delete(item.id);
+      resetArchive();
+      updateSelection();
+    });
+    content.append(quality);
+  } else {
+    const format = document.createElement("span");
+    format.className = "asset-type";
+    format.textContent = formatLabel(item, formats[index]);
+    if (item.kind === "audio") content.append(format);
+    else footer.append(format);
+  }
+
+  let clip;
+  if (item.kind === "video" && results.clipExport) {
+    clip = document.createElement("button");
+    clip.className = "quiet";
+    clip.type = "button";
+    clip.textContent = t("clipAction");
+    clip.addEventListener("click", () => openClip(item, clip));
+    if (clipSession?.item === item) clipSession.trigger = clip;
+    footer.append(clip);
+  }
+  let device = null;
+  if (["video", "audio"].includes(item.kind) && window.DeviceTools && (window.AudioContext || window.webkitAudioContext)) {
+    device = document.createElement("button");
+    device.className = "quiet"; device.type = "button";
+    device.textContent = language === "zh" ? "在此设备处理" : "Process on device";
+    device.addEventListener("click", () => window.DeviceTools.open(item, fileUrl(item, formatIndex(item))));
+    footer.append(device);
+  }
+  const listen = item.kind === "audio" ? audioPreviewButton(item, content) : null;
+  if (listen) footer.append(listen);
+  function updateFormat(index) {
+    const enabled = canSave(formats[index]);
+    box.dataset.canSave = String(enabled);
+    if (listen) listen.disabled = !enabled;
+    if (device) device.disabled = !enabled;
+    save.textContent = enabled && listen ? t("saveAudio") : t(enabled ? "download" : "ffmpeg_required");
+    save.disabled = !enabled;
+    if (enabled) {
+      save.setAttribute("aria-label", t("downloadItem", item.name));
+      save.removeAttribute("aria-disabled");
+    } else {
+      save.setAttribute("aria-disabled", "true");
+    }
+  }
+
+  updateFormat(index);
+  footer.append(save);
+  content.append(footer);
+  card.append(preview, label, content);
+  return card;
+}
+
+function updateSelection() {
+  updateNamePreview();
+  folderButton.disabled = Boolean(folderJob) || !results || selected.size === 0;
+  if (!results) return;
+  for (const box of document.querySelectorAll("[data-item]")) {
+    box.checked = selected.has(Number(box.dataset.item));
+    box.disabled = box.dataset.canSave === "false";
+  }
+  element("selected-count").textContent = t("selected", selected.size);
+  const canSelect = visibleItems().some(item => downloadable(item) && !selected.has(item.id));
+  element("select-all").disabled = !canSelect || selected.size >= results.maxBatch;
+  element("clear").disabled = selected.size === 0;
+  downloadButton.disabled = selected.size === 0;
+  element("archive").disabled = Boolean(archiveRequest) || selected.size === 0;
+  const preferFolder = canPickFolder && selected.size > 1;
+  folderButton.className = preferFolder ? "primary" : "quiet";
+  downloadButton.className = preferFolder ? "quiet" : "primary";
+  element("archive").hidden = !saveArchive.hidden;
+}
+
+function setLanguage() {
+  const button = element("language");
+  button.textContent = language === "zh" ? "English" : "简体中文";
+  button.lang = language === "zh" ? "en" : "zh-CN";
+  document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
+  document.title = t("title");
+  for (const item of document.querySelectorAll("[data-text]")) item.textContent = t(item.dataset.text);
+  element("filters").setAttribute("aria-label", t("filterLabel"));
+  for (const target of document.querySelectorAll("[data-message]")) {
+    const key = target.dataset.message;
+    if (key) target.textContent = messageText(key, JSON.parse(target.dataset.arguments), target.dataset.stage);
+  }
+  renderGallery(false, true);
+  if (clipSession) window.ClipCaptions?.changeLanguage();
+  renderReports();
+}
+
+element("language").addEventListener("click", () => {
+  language = language === "zh" ? "en" : "zh";
+  setLanguage();
+});
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (isScanning) return;
+  const urls = readLinks(element("url").value);
+  if (urls.length < 1 || urls.length > 8) {
+    status(scanStatus, "too_many_links", [8], true);
+    return;
+  }
+  isScanning = true;
+  scanController = new AbortController();
+  element("cancel-scan").hidden = false;
+  closeClip();
+  closeAudioPreview();
+  element("scan-button").disabled = true;
+  archiveRequest?.abort();
+  archiveRequest = null;
+  resetArchive();
+  selected.clear();
+  chosenFormats.clear();
+  closeImageViewer(false);
+  dimensionJob?.abort();
+  results = null;
+  reports = [];
+  networkRoute = "";
+  element("link-reports").open = false;
+  renderReports();
+  view = "all";
+  element("results").hidden = true;
+  element("gallery").replaceChildren();
+  status(scanStatus, "scanning");
+  try {
+    const stream = typeof ReadableStream === "function" && typeof TextDecoder === "function";
+    const response = await request("/api/collect", {urls, stream}, scanController.signal);
+    if (response.headers.get("Content-Type")?.includes("application/x-ndjson")) {
+      await readScanStream(response, showScanSnapshot);
+    } else {
+      showScanSnapshot({...await response.json(), done: true});
+    }
+  } catch (error) {
+    if (scanController.signal.aborted) status(scanStatus, results ? "stoppedScan" : "stoppedEmpty");
+    else if (results) status(scanStatus, "interruptedScan", [], true);
+    else showError(scanStatus, error, "collectStage");
+  } finally {
+    scanController = null;
+    element("cancel-scan").hidden = true;
+    isScanning = false;
+    element("scan-button").disabled = false;
+  }
+});
+
+element("cancel-scan").addEventListener("click", () => scanController?.abort());
+window.addEventListener("pagehide", () => scanController?.abort());
+
+async function readScanStream(response, onSnapshot) {
+  let complete = false;
+  function parseLine(line) {
+    if (!line.trim()) return;
+    const snapshot = JSON.parse(line);
+    if (snapshot.error) throw snapshot;
+    onSnapshot(snapshot);
+    complete = snapshot.done === true;
+  }
+  // Some embedded browsers expose fetch but can only deliver the complete response body.
+  if (!response.body?.getReader) {
+    for (const line of (await response.text()).split("\n")) {
+      parseLine(line);
+      if (complete) return;
+    }
+    throw {error: "interruptedScan"};
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  try {
+    while (!complete) {
+      const {value, done} = await reader.read();
+      pending += decoder.decode(value, {stream: !done});
+      const lines = pending.split("\n");
+      pending = lines.pop();
+      for (const line of lines) {
+        parseLine(line);
+        if (complete) break;
+      }
+      if (done) {
+        if (!complete) parseLine(pending);
+        if (!complete) throw {error: "interruptedScan"};
+        break;
+      }
+    }
+  } finally {
+    if (!complete) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+function showScanSnapshot(data) {
+  reports = data.sources;
+  networkRoute = ["proxy", "direct"].includes(data.networkRoute) ? data.networkRoute : "";
+  if (reports.some(source => !source.count && source.issues.length)) element("link-reports").open = true;
+  renderReports();
+  if (data.items.length) {
+    if (results) {
+      // Preserve dimensions measured on-device and objects referenced by active previews.
+      for (let i = 0; i < results.items.length; i++) {
+        const updated = data.items[i];
+        if (updated.subtitleIds) results.items[i].subtitleIds = updated.subtitleIds;
+      }
+      results.items.push(...data.items.slice(results.items.length));
+      if (clipSession) window.ClipCaptions?.update(clipSession.item);
+      Object.assign(results, {title: data.title, total: data.total, sources: reports});
+    } else {
+      results = data;
+    }
+    const source = reports.length === 1 ? reports[0].host : "";
+    element("source-host").textContent = data.title === source ? "" : source;
+    element("results").hidden = false;
+    renderGallery(true);
+  }
+  if (!data.done) {
+    status(scanStatus, "scanProgress", [data.completedSources, data.sourceCount]);
+  } else if (!data.items.length) {
+    status(scanStatus, reports.some(report => report.issues.some(issue => issue.error !== "no_media")) ? "noResultDetails" : "noResults");
+  } else {
+    const needsRestart = data.sharedPreparations !== true || data.audioTracks !== true
+      || data.items.some(item => !Array.isArray(item.variants));
+    const message = needsRestart ? "server_outdated" : data.total > data.items.length ? "truncated" : null;
+    status(scanStatus, message, [data.items.length, data.total], needsRestart);
+    if (Number(element("min-width").value) > 0 || Number(element("min-height").value) > 0) refreshImageFilter(true);
+  }
+}
+
+function readLinks(value) {
+  const matches = value.match(/https?:\/\/[^\s<>"'，。；！？]+/gi) || [];
+  return [...new Set(matches.map(url => url.replace(/[)）】,。]+$/u, "")))];
+}
+
+for (const button of filters) {
+  button.addEventListener("click", () => {
+    view = button.dataset.filter;
+    renderGallery();
+  });
+}
+
+element("select-all").addEventListener("click", () => {
+  const remaining = visibleItems().filter(item => downloadable(item) && !selected.has(item.id));
+  const room = results.maxBatch - selected.size;
+  resetArchive();
+  for (const item of remaining.slice(0, room)) selected.add(item.id);
+  if (remaining.length > room) status(archiveStatus, "selectLimit", [results.maxBatch]);
+  updateSelection();
+});
+
+element("clear").addEventListener("click", () => {
+  selected.clear();
+  resetArchive();
+  updateSelection();
+});
+
+downloadButton.addEventListener("click", () => {
+  if (results && selected.size) startBrowserDownloads(selectedFiles());
+});
+
+const nativeProgress = {
+  folderExtractingAudio: "nativeExtractingAudio",
+  restartingSource: "restartingSource",
+  refreshingSource: "refreshingSource",
+  folderPreparing: "nativePreparing", folderDownloading: "nativeDownloading",
+  folderMerging: "nativeMerging", folderTranscoding: "nativeTranscoding", folderReady: "nativePreparing",
+};
+const browserFiles = new Map();
+const browserQueue = [];
+let activeBrowserFiles = 0;
+
+async function prepareDownload(url, signal, report) {
+  const source = new URL(url, location.href);
+  const response = await request(source.pathname.replace("/api/file/", "/api/prepare/"), {
+    format: Number(source.searchParams.get("format") || 0),
+  });
+  const { ticket } = await response.json();
+  let cleanup;
+  const release = () => cleanup ??= fetch(ticket, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true,
+  }).catch(() => {});
+  signal.addEventListener("abort", release, { once: true });
+  try {
+    let retries = 0;
+    let pollDelay = 200;
+    while (true) {
+      signal.throwIfAborted();
+      let progress;
+      try {
+        const state = await fetch(ticket, { signal, cache: "no-store" });
+        if (!state.ok) throw await responseProblem(state);
+        progress = await state.json();
+        retries = 0;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error?.error || ++retries >= 3) throw error;
+      }
+      if (progress?.state === "ready") return { ...progress, ticket, release };
+      if (progress) report(folderStages[progress.stage] || "folderPreparing", progress);
+      await new Promise(resolve => setTimeout(resolve, pollDelay));
+      pollDelay = Math.min(pollDelay * 2, 900);
+    }
+  } catch (error) {
+    await release();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", release);
+  }
+}
+
+function exportSettings() {
+  return typeof ExportRules === "undefined" ? null : ExportRules.snapshot(
+    element("name-template")?.value, element("archive-by")?.value || "none");
+}
+
+function snapshotExports(files) {
+  const rules = exportSettings();
+  const format = typeof selectedImageFormat === "function" ? selectedImageFormat() : "original";
+  return files.map((file, index) => ({ ...file, rules, ordinal: index + 1,
+    imageFormat: file.item.kind === "image" ? format : "original" }));
+}
+
+function exportPath(file, original) {
+  return file.rules ? ExportRules.output(file.rules, file.item, file.ordinal, original) : {name: original, folder: ""};
+}
+
+function updateNamePreview() {
+  const preview = element("name-preview"), rules = exportSettings();
+  if (!preview || !rules) return;
+  const item = results?.items?.find(i => selected.has(i.id)) || results?.items?.[0] ||
+    {name: "photo.jpg", kind: "image", host: "example.org"};
+  let name = item.name;
+  const converted = item.kind === "image" && typeof selectedImageFormat === "function" && selectedImageFormat();
+  const ext = converted && converted !== "original" ? (converted === "jpeg" ? "jpg" : converted)
+    : String(itemFormats(item)[formatIndex(item)]?.format || "").toLowerCase();
+  if (ext && ext !== "hls" && !name.toLowerCase().endsWith("." + ext)) {
+    name = name.replace(/\.[A-Za-z0-9]{1,5}$/, "") + "." + ext;
+  }
+  const path = ExportRules.output(rules, item, 1, name);
+  preview.textContent = [path.folder, path.name].filter(Boolean).join("/");
+}
+
+for (const [id, event] of [["name-template", "input"], ["archive-by", "change"], ["image-format", "change"]]) {
+  element(id)?.addEventListener(event, () => {
+    archiveRequest?.abort();
+    archiveRequest = null;
+    updateNamePreview();
+    resetArchive();
+    if (results) updateSelection();
+  });
+}
+
+async function prepareExport(file, signal, report) {
+  try {
+    if (file.imageFormat && file.imageFormat !== "original") {
+      const output = await convertedImageFile(file.item, file.imageFormat, signal, file.url);
+      signal.throwIfAborted();
+      const url = URL.createObjectURL(output.blob);
+      return { url, name: output.name, size: output.blob.size, local: true,
+        release: async () => URL.revokeObjectURL(url) };
+    }
+    return await prepareDownload(file.url, signal, report);
+  } catch (issue) {
+    signal.throwIfAborted();
+    throw {error: issue?.error || "requestError", detail: issue?.detail, retryAfter: issue?.retryAfter, stage: "prepareStage"};
+  }
+}
+
+const browserExportLeases = new Set();
+function clearBrowserExports() {
+  for (const release of browserExportLeases) release().catch(() => {});
+  browserExportLeases.clear();
+}
+
+async function saveBrowserFile(job) {
+  try {
+    const prepared = await prepareExport(job, job.controller.signal, (stage, progress) => {
+      status(job.message, nativeProgress[stage], [progress]);
+    });
+    const link = document.createElement("a");
+    const original = prepared.name || job.item.name;
+    const { name } = exportPath(job, original);
+    link.download = name;
+    link.href = prepared.local || name === original ? prepared.url : prepared.url + "?name=" + encodeURIComponent(name);
+    if (prepared.local) browserExportLeases.add(prepared.release);
+    link.className = "quiet";
+    link.dataset.text = "saveAgain";
+    link.textContent = t("saveAgain");
+    link.addEventListener("click", async event => {
+      if (!event.isTrusted || prepared.local) return;
+      event.preventDefault();
+      try {
+        const check = await fetch(link.href, { method: "HEAD" });
+        if (!check.ok) throw { error: "serviceStatus", detail: check.status };
+        link.click();
+      } catch (error) {
+        showError(job.message, error, "saveStage");
+      }
+    });
+    job.row.append(" ", link);
+    status(job.message, "nativeReady");
+    link.click();
+  } catch (error) {
+    if (!job.controller.signal.aborted) showError(job.message, error, "saveStage");
+  } finally {
+    browserFiles.delete(job.url);
+    activeBrowserFiles--;
+    runBrowserQueue();
+  }
+}
+
+function runBrowserQueue() {
+  while (browserQueue.length && activeBrowserFiles < 3) {
+    activeBrowserFiles++;
+    void saveBrowserFile(browserQueue.shift());
+  }
+}
+
+function startBrowserDownloads(files) {
+  if (results?.preparedDownloads !== true) {
+    status(archiveStatus, "server_outdated", [], true);
+    return;
+  }
+  const list = element("browser-downloads");
+  list.hidden = false;
+  if (!browserFiles.size) {
+    clearBrowserExports();
+    list.replaceChildren();
+  }
+  for (const file of snapshotExports(files)) {
+    const { item, url } = file;
+    if (browserFiles.has(url)) continue;
+    const row = document.createElement("p");
+    row.className = "status";
+    const message = document.createElement("span");
+    message.className = "status native-file-status";
+    message.setAttribute("role", "status");
+    row.append(item.name + " · ", message);
+    list.append(row);
+    status(message, "nativeQueued");
+    const job = { ...file, row, message, controller: new AbortController() };
+    browserFiles.set(url, job);
+    browserQueue.push(job);
+  }
+  runBrowserQueue();
+}
+
+window.addEventListener("pagehide", () => {
+  closeClip();
+  closeAudioPreview();
+  clearBrowserExports();
+  browserQueue.length = 0;
+  for (const job of browserFiles.values()) job.controller.abort();
+});
+
+function responseFilename(response) {
+  const header = response.headers.get("Content-Disposition") || "";
+  const encoded = header.match(/filename\*=UTF-8''([^;]+)/i);
+  const fallback = header.match(/filename="([^"]+)"/i);
+  if (encoded) {
+    try { return decodeURIComponent(encoded[1]); } catch { /* Use the plain filename. */ }
+  }
+  return fallback?.[1] || "media";
+}
+
+async function createFolderFile(folder, name, signal, reservedNames) {
+  const safe = name.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, "_").replace(/^[ .]+|[ .]+$/g, "") || "media";
+  const dot = safe.lastIndexOf(".");
+  const stem = dot > 0 ? safe.slice(0, dot) : safe;
+  const suffix = dot > 0 ? safe.slice(dot) : "";
+  for (let sequence = 1; ; sequence++) {
+    signal.throwIfAborted();
+    const candidate = sequence === 1 ? safe : `${stem}-${sequence}${suffix}`;
+    const key = candidate.normalize("NFC").toLowerCase();
+    if (reservedNames.has(key)) continue;
+    try {
+      await folder.getFileHandle(candidate);
+    } catch (error) {
+      if (error.name === "TypeMismatchError") continue;
+      if (error.name !== "NotFoundError") throw error;
+      signal.throwIfAborted();
+      if (reservedNames.has(key)) continue;
+      reservedNames.add(key);
+      try {
+        return await folder.getFileHandle(candidate, { create: true });
+      } catch (error) {
+        reservedNames.delete(key);
+        throw error;
+      }
+    }
+  }
+}
+
+function sizeLabel(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+const folderStages = {
+  extractingAudio: "folderExtractingAudio",
+  restarting: "restartingSource",
+  refreshing: "refreshingSource",
+  preparing: "folderPreparing",
+  downloading: "folderDownloading",
+  merging: "folderMerging",
+  transcoding: "folderTranscoding",
+  sending: "folderReady",
+};
+
+async function fetchFolderPart(url, offset, signal) {
+  const headers = offset ? { Range: "bytes=" + offset + "-" } : {};
+  let response;
+  try {
+    response = await fetch(url, { headers, signal });
+  } catch {
+    signal.throwIfAborted();
+    throw { error: "folderInterrupted" };
+  }
+  if (!response.ok) throw await responseProblem(response);
+  if (!response.body) throw { error: "folderInterrupted" };
+  return response;
+}
+
+async function writeDownload(folder, entry, job, report) {
+  const signal = job.controller.signal;
+  const prepared = await prepareExport(entry, signal, report);
+  let file;
+  let writable;
+  let group = "";
+  let received = 0;
+  let total = 0;
+  let nextReport = 0;
+  let chunks = [];
+  let buffered = 0;
+
+  async function flushChunks() {
+    if (!buffered) return;
+    const block = chunks.length === 1 ? chunks[0] : new Blob(chunks);
+    await writable.write(block);
+    received += buffered;
+    chunks = [];
+    buffered = 0;
+  }
+
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let reader;
+      try {
+        signal.throwIfAborted();
+        const response = await fetchFolderPart(prepared.url, received, signal);
+        reader = response.body.getReader();
+        if (response.status === 206) {
+          const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("Content-Range") || "");
+          if (!total || !range || Number(range[1]) !== received || Number(range[2]) !== total - 1 || Number(range[3]) !== total) {
+            throw { error: "folderInterrupted" };
+          }
+        } else {
+          total = Number(response.headers.get("Content-Length"));
+          if (received) {
+            await writable.truncate(0);
+            await writable.seek(0);
+            received = 0;
+          }
+        }
+        if (!file) {
+          const path = exportPath(entry, prepared.name || responseFilename(response));
+          group = path.folder;
+          if (group) folder = await folder.getDirectoryHandle(group, {create: true});
+          const key = group.toLowerCase();
+          if (!job.reservedNames.has(key)) job.reservedNames.set(key, new Set());
+          file = await createFolderFile(folder, path.name, signal, job.reservedNames.get(key));
+          writable = await file.createWritable({ mode: "exclusive" });
+        }
+        report("folderWriting", { bytes: received, total });
+        while (true) {
+          signal.throwIfAborted();
+          const { done, value } = await reader.read().catch(() => { throw { error: "folderInterrupted" }; });
+          if (done) break;
+          chunks.push(value);
+          buffered += value.byteLength;
+          if (total && received + buffered > total) throw { error: "folderInterrupted" };
+          if (buffered >= 1024 * 1024) await flushChunks();
+          const now = performance.now();
+          if (now >= nextReport) {
+            report("folderWriting", { bytes: received + buffered, total });
+            nextReport = now + 250;
+          }
+        }
+        if (received + buffered === 0 || (total && received + buffered !== total)) throw { error: "folderInterrupted" };
+        await flushChunks();
+        break;
+      } catch (error) {
+        if (reader) await reader.cancel().catch(() => {});
+        signal.throwIfAborted();
+        if (attempt || error?.error !== "folderInterrupted" || (total && received + buffered >= total)) throw error;
+        await flushChunks();
+        report("folderRetry");
+      } finally {
+        reader?.releaseLock();
+      }
+    }
+    signal.throwIfAborted();
+    report("folderFinishing", { bytes: received, total });
+    await writable.close();
+    return group ? group + "/" + file.name : file.name;
+  } catch (error) {
+    if (writable) await writable.abort().catch(() => {});
+    if (file && error?.name !== "NoModificationAllowedError") {
+      try {
+        if ((await file.getFile()).size === 0) await folder.removeEntry(file.name);
+      } catch { /* The folder may no longer be available. */ }
+    }
+    throw error;
+  } finally {
+    prepared.release().catch(() => {});
+  }
+}
+
+function folderSaveError(error) {
+  if (error?.error) return error.error;
+  if (error?.name === "QuotaExceededError") return "folderNoSpace";
+  if (error?.name === "NotAllowedError" || error?.name === "SecurityError") return "folderPermission";
+  return error?.name === "TypeError" ? "folderInterrupted" : "folderError";
+}
+
+function stopFolder() {
+  if (!folderJob || folderJob.controller.signal.aborted) return;
+  folderJob.controller.abort();
+  cancelFolder.disabled = true;
+  status(folderStatus, "folderCancelling");
+}
+
+cancelFolder.addEventListener("click", stopFolder);
+window.addEventListener("pagehide", stopFolder);
+
+async function folderDestination(retry) {
+  const options = { mode: "readwrite" };
+  if (retry && !retry.reselect) {
+    try {
+      if (!retry.folder.queryPermission || await retry.folder.queryPermission(options) === "granted") return retry.folder;
+    } catch { /* The saved handle may no longer be accessible. */ }
+    retry.reselect = true;
+  }
+  return window.showDirectoryPicker(options);
+}
+
+folderButton.addEventListener("click", () => {
+  if (!results || !selected.size || folderJob || !canPickFolder) return;
+  folderTransfer.hidden = false;
+  folderFiles.replaceChildren();
+  folderFiles.hidden = true;
+  folderFailures = null;
+  retryFolder.hidden = true;
+  if (!results.preparedDownloads) {
+    status(folderStatus, "server_outdated", [], true);
+    return;
+  }
+  return saveFolderFiles(selectedFiles());
+});
+
+retryFolder.addEventListener("click", () => {
+  if (!folderFailures || folderJob) return;
+  return saveFolderFiles(folderFailures.files, folderFailures);
+});
+
+async function saveFolderFiles(files, retry = null) {
+  const controller = new AbortController();
+  if (!retry) files = snapshotExports(files);
+  const job = { controller, reservedNames: new Map() };
+  folderJob = job;
+  retryFolder.hidden = true;
+  folderTransfer.classList.add("active");
+  status(folderStatus, retry && !retry.reselect ? "folderRetryBatch" : "folderChoosing", [0, files.length, 0, 0]);
+  updateSelection();
+  const previousSaved = retry?.saved ?? 0;
+  const stillFailed = new Set(retry ? files : []);
+  let folder;
+  let reselect = false;
+  let saved = 0;
+  let failed = 0;
+  let active = 0;
+  let next = 0;
+
+  function updateTotals() {
+    if (controller.signal.aborted) return;
+    status(folderStatus, retry ? "folderRetryBatch" : "folderBatch", [saved, files.length, active, failed]);
+    if (files.length > 1) {
+      folderProgress.max = files.length;
+      folderProgress.value = saved + failed;
+    }
+  }
+
+  async function worker(folder) {
+    while (next < files.length && !controller.signal.aborted) {
+      const index = next++;
+      const file = files[index];
+      const { url, state } = file;
+      active++;
+      updateTotals();
+      const report = (key, { bytes = 0, total = 0, segmentsDone = 0, segmentsTotal = 0 } = {}) => {
+        if (controller.signal.aborted) return;
+        status(state, key, [index + 1, files.length, { bytes, total, segmentsDone, segmentsTotal }]);
+        if (files.length > 1) return;
+        if (total || segmentsTotal) {
+          folderProgress.max = total || segmentsTotal;
+          folderProgress.value = total ? bytes : segmentsDone;
+        } else {
+          folderProgress.removeAttribute("value");
+        }
+      };
+      report("folderPreparing");
+      try {
+        const name = await writeDownload(folder, file, job, report);
+        saved++;
+        stillFailed.delete(file);
+        status(state, "folderFileSaved", [name]);
+      } catch (error) {
+        if (controller.signal.aborted) {
+          status(state, "download_cancelled");
+        } else {
+          failed++;
+          stillFailed.add(file);
+          const code = folderSaveError(error);
+          if (code === "folderPermission") reselect = true;
+          status(state, code, issueArgs(error), true, error?.stage || "saveStage");
+        }
+      } finally {
+        active--;
+        updateTotals();
+      }
+    }
+  }
+
+  try {
+    folder = await folderDestination(retry);
+    controller.signal.throwIfAborted();
+    for (const file of files) {
+      if (!file.state) {
+        const row = document.createElement("li");
+        const name = document.createElement("span");
+        name.className = "folder-file-name";
+        name.textContent = file.item.name;
+        name.title = file.item.name;
+        file.state = document.createElement("span");
+        file.state.className = "folder-file-state";
+        row.append(name, file.state);
+        folderFiles.append(row);
+      }
+      status(file.state, "folderQueued");
+    }
+    folderFiles.hidden = false;
+    cancelFolder.hidden = false;
+    cancelFolder.disabled = false;
+    folderProgress.hidden = false;
+    const workers = Math.min(files.length, 3);
+    await Promise.all(Array.from({ length: workers }, () => worker(folder)));
+    controller.signal.throwIfAborted();
+    if (failed) status(folderStatus, "folderPartial", [previousSaved + saved, failed], true);
+    else if (retry) status(folderStatus, "folderRetryDone", [saved, previousSaved + saved]);
+    else status(folderStatus, "folderDone", [saved]);
+  } catch (error) {
+    if (controller.signal.aborted || error.name === "AbortError") {
+      if (folder) {
+        for (const file of files.slice(next)) {
+          if (file.state) status(file.state, "download_cancelled");
+        }
+      }
+      status(folderStatus, "folderCancelled", [previousSaved + saved]);
+    } else {
+      status(folderStatus, folderSaveError(error), [error?.detail], true, "saveStage");
+    }
+  } finally {
+    folderFailures = stillFailed.size ? {
+      files: files.filter(file => stillFailed.has(file)), folder: folder || retry.folder,
+      saved: previousSaved + saved, reselect: folder ? reselect : retry.reselect,
+    } : null;
+    retryFolder.hidden = !folderFailures;
+    retryFolder.dataset.text = folderFailures?.reselect ? "retryChooseFolder" : "retryFolder";
+    retryFolder.textContent = t(retryFolder.dataset.text);
+    folderJob = null;
+    folderTransfer.classList.remove("active");
+    folderProgress.hidden = true;
+    cancelFolder.hidden = true;
+    updateSelection();
+  }
+}
+
+async function customArchive(files, signal) {
+  const entries = [], skipped = [];
+  let remaining = ExportRules.ZIP_LIMIT;
+  for (const file of files) {
+    signal.throwIfAborted();
+    let prepared;
+    try {
+      prepared = await prepareExport(file, signal, () => {});
+      if (!Number.isFinite(prepared.size) || prepared.size > remaining) throw {error: "too_large", detail: 80};
+      const response = await fetch(prepared.url, {signal});
+      if (!response.ok) throw await responseProblem(response);
+      const blob = await response.blob();
+      if (blob.size !== prepared.size) throw {error: "folderInterrupted"};
+      entries.push({...exportPath(file, prepared.name || responseFilename(response)), blob});
+      remaining -= blob.size;
+    } catch (error) {
+      signal.throwIfAborted();
+      const key = error?.error || "requestError";
+      skipped.push({name: file.item.name, error: key, detail: error?.detail, retryAfter: error?.retryAfter, stage: error?.stage || "packStage"});
+      if (files.length === 1) throw error;
+    } finally { if (prepared) await prepared.release().catch(() => {}); }
+  }
+  if (!entries.length) throw {error: "archive_empty", detail: skipped[0]};
+  const saved = entries.length;
+  if (skipped.length) entries.push({name: "PAGE-MEDIA-SKIPPED.txt", folder: "",
+    blob: new Blob([skipped.map(f => f.name + " · " + messageText(f.error, issueArgs(f), f.stage)).join("\n")])});
+  return {blob: await ExportRules.zip(entries, signal), saved, skipped: skipped.length};
+}
+
+element("archive").addEventListener("click", async () => {
+  if (!results || !selected.size || archiveRequest) return;
+  const files = snapshotExports(selectedFiles());
+  const controller = new AbortController();
+  archiveRequest = controller;
+  resetArchive();
+  status(archiveStatus, "packing");
+  updateSelection();
+  try {
+    const custom = files.some(f => f.rules && (f.rules.template !== "{name}" || f.rules.group !== "none")
+      || f.imageFormat !== "original");
+    let blob, saved, skipped;
+    if (custom) {
+      ({blob, saved, skipped} = await customArchive(files, controller.signal));
+    } else {
+      const response = await request(`/api/archive/${results.scan}`, {
+        items: files.map(({item}) => item.id),
+        formats: Object.fromEntries(files.map(({item, index}) => [item.id, index])),
+      }, controller.signal);
+      blob = await response.blob();
+      saved = Number(response.headers.get("X-Saved-Count"));
+      skipped = Number(response.headers.get("X-Skipped-Count"));
+    }
+    if (archiveRequest !== controller) return;
+    saveArchive.href = URL.createObjectURL(blob);
+    saveArchive.hidden = false;
+    status(archiveStatus, "zipReady", [saved, skipped]);
+  } catch (error) {
+    if (archiveRequest === controller) showError(archiveStatus, error, "packStage");
+  } finally {
+    if (archiveRequest === controller) {
+      archiveRequest = null;
+      updateSelection();
+    }
+  }
+});
+
+updateNamePreview();
