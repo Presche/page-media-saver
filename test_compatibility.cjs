@@ -65,15 +65,32 @@ test("filtering keeps observed outcomes separate by media type, version and lang
   assert.equal(filters[1]["aria-pressed"], "true");
   filters[2].click();
   const incomplete = body.rows.filter(r => !r.hidden);
-  const galleries = incomplete.filter(r => r.children[0].textContent === "XVideos" || r.children[0].textContent === "Pornhub");
-  assert.equal(galleries.length, 4);
-  for (const row of galleries) {
-    assert.match(row.children[0].children[0].children[1].textContent, /v0\.4/);
-    assert.match(row.children[1].children[2].textContent, /403/);
-  }
+  assert.ok(incomplete.length > 0);
+  assert.ok(incomplete.every(row => row.dataset.result !== "verified"));
   filters[0].click();
   assert.equal(body.rows.filter(r => !r.hidden).length, allRows);
   assert.equal(filters[1]["aria-pressed"], "false");
+});
+
+test("platform rows distinguish verified original videos, share previews and source errors", () => {
+  const {body} = openPanel();
+  function summary(site, type, outcome) {
+    const matches = body.rows.filter(row => row.children[0].textContent === site &&
+      row.children[0].children[0].children[1].textContent === type + " · v0.5" &&
+      row.dataset.result === outcome);
+    assert.equal(matches.length, 1, site + " " + type + " " + outcome);
+    const [, zh, en] = matches[0].children[1].children;
+    assert.ok(zh.textContent.length > 0);
+    return en.textContent;
+  }
+  assert.match(summary("X", "Video", "verified"), /720p MP4.*H\.264.*AAC.*7,761,912/);
+  assert.match(summary("X", "Video", "unavailable"), /video card.*amp\.twimg\.com.*HTTP 500/);
+  assert.match(summary("Instagram", "Video", "verified"), /720 × 1280 MP4.*VP9.*AAC.*9,716,418/);
+  assert.match(summary("Instagram", "Image", "verified"), /share preview.*384 × 384 JPEG.*15,379.*HTTP 401/);
+  assert.match(summary("XVideos", "Video", "unavailable"), /page loaded.*no downloadable video formats/);
+  assert.match(summary("XVideos", "Gallery", "unavailable"), /HTTP 404/);
+  assert.match(summary("Pornhub", "Video", "unavailable"), /HTTP 410.*MP4.*HTTP 404/);
+  assert.match(summary("Pornhub", "Gallery", "unavailable"), /HTTP 404 and 410/);
 });
 
 test("sample buttons append each verified URL once without replacing pasted text", () => {

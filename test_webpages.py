@@ -101,3 +101,13 @@ class WebPageMediaTest(unittest.TestCase):
             "https://example.org/photo.jpg", "https://example.org/wiki/movie.mp4",
             "https://example.org/album.png?download=1",
         ])
+
+    def test_generic_extractor_failure_preserves_specific_source_report(self):
+        page = "https://example.org/watch/1"
+        specific = {"error": "source_no_formats"}
+        generic = {"error": "provider_failed"}
+        with patch("app.scan_page", return_value=(page, "Public video", [], True)), \
+             patch("providers.resolve", side_effect=[{"matched": True, "issues": [specific]}, {"issues": [generic]}]):
+            _, items, report = app.inspect_source(0, page, "")
+        self.assertEqual(items, [])
+        self.assertEqual(report["issues"], [specific])

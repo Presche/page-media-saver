@@ -54,6 +54,7 @@ const strings = {
     viewImage: "查看大图",
     previewImage: name => `预览图片 · ${name}`,
     videoCoverName: name => `视频封面 · ${name}`,
+    sharedImagePreviewName: name => `分享预览图 · ${name}`,
     audioPreviewName: name => `公开试听版 · ${name}`,
     previewLoading: "正在加载图片…",
     previewUnavailable: "图片预览不可用，仍可尝试下载原文件。",
@@ -260,6 +261,7 @@ const strings = {
     viewImage: "View image",
     previewImage: name => `Preview image · ${name}`,
     videoCoverName: name => `Video cover · ${name}`,
+    sharedImagePreviewName: name => `Share preview image · ${name}`,
     audioPreviewName: name => `Public audio preview · ${name}`,
     previewLoading: "Loading image…",
     previewUnavailable: "Image preview unavailable. You can still try downloading the original.",
@@ -657,6 +659,7 @@ function renderGallery(keepCards = false, preserveEditor = false) {
 }
 
 function imageTitle(item) {
+  if (item.purpose === "image-preview") return t("sharedImagePreviewName", item.name);
   return item.purpose === "cover" ? t("videoCoverName", item.name) : item.name;
 }
 

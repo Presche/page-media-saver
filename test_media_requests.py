@@ -15,6 +15,18 @@ class MediaRequestTests(unittest.TestCase):
     request = test_app.AppTest.request
     wait_prepared = test_app.AppTest.wait_prepared
 
+    def test_outbound_host_omits_the_default_port_for_both_schemes(self):
+        for scheme in ("http", "https"):
+            origin = test_app.MemorySocket(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+
+            def connect(connection):
+                connection.sock = origin
+
+            with self.subTest(scheme=scheme), patch.object(app.OriginConnection, "connect", connect):
+                with app.fetch(f"{scheme}://example.test/") as (_, response):
+                    self.assertEqual(response.status, 200)
+                self.assertIn(b"\r\nHost: example.test\r\n", origin.sent.getvalue())
+
     def test_download_response_names_and_content_types_survive_scan_and_prepare(self):
         cases = [
             ("files?id=42", "application/octet-stream",

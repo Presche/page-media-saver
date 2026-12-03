@@ -188,6 +188,7 @@ def lookup_public_addresses(host, port, proxy, _cache_window):
 
 class OriginConnection(http.client.HTTPConnection):
     def __init__(self, host, port, addresses, secure, proxy=None):
+        self.default_port = http.client.HTTPS_PORT if secure else http.client.HTTP_PORT
         super().__init__(host, port, timeout=CONNECT_TIMEOUT)
         self.addresses = addresses
         self.secure = secure
@@ -948,6 +949,99 @@ def decode_html(data, response):
         return data.decode("utf-8", errors="replace")
 
 
+def read_page_html(response, check_cancelled):
+    data = io.BytesIO()
+    try:
+        progress = (lambda _size: check_cancelled()) if check_cancelled else None
+        copy_bounded(response, data, HTML_LIMIT, progress=progress)
+    except AppError as error:
+        if error.code == "too_large":
+            raise AppError("page_too_large", 413) from None
+        raise
+    return decode_html(data.getvalue(), response)
+
+
+def instagram_photo_post(url):
+    try:
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.netloc.lower() not in {"instagram.com", "www.instagram.com"}:
+            return ""
+        path = re.fullmatch(r"/(?:[\w.]+/)?p/([A-Za-z0-9_-]{1,64})/?", parts.path)
+        return path[1] if path else ""
+    except ValueError:
+        return ""
+
+
+class InstagramPostMetadata(HTMLParser):
+    access_gate = re.compile(r"account is private|(?:log|sign) in to (?:see|view|continue)|"
+                             r"content (?:isn['’]t|is not) available", re.I)
+    video_fields = {"og:video", "og:video:url", "og:video:secure_url"}
+
+    def __init__(self):
+        super().__init__()
+        self.canonical = ""
+        self.og = {}
+        self.gated = False
+        self.skip_text = False
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag in {"script", "style"}:
+            self.skip_text = True
+        elif tag == "form" and (values.get("action") or "").startswith("/accounts/login"):
+            self.gated = True
+        elif tag == "link" and "canonical" in (values.get("rel") or "").lower().split():
+            self.canonical = values.get("href") or ""
+        elif tag == "meta":
+            key = (values.get("property") or "").lower()
+            if key in self.video_fields or key in {"og:title", "og:description", "og:url", "og:type", "og:image"}:
+                self.og.setdefault(key, values.get("content") or "")
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "style"}:
+            self.skip_text = False
+
+    def handle_data(self, data):
+        if not self.skip_text and self.access_gate.search(data):
+            self.gated = True
+
+    def photo(self, post_id):
+        title = self.og.get("og:title", "")
+        description = self.og.get("og:description", "")
+        if (self.gated or instagram_photo_post(self.canonical) != post_id
+            or instagram_photo_post(self.og.get("og:url", "")) != post_id
+            or self.og.get("og:type", "").lower() != "article" or not description
+            or not re.match(r".+? on Instagram:\s*\S", title, re.I)
+            or self.video_fields.intersection(self.og)
+            or self.access_gate.search(title + " " + description)):
+            return None
+        image = normalize_url(self.og.get("og:image", ""))
+        parts = urlsplit(image)
+        suffix = extension(image)
+        if parts.scheme != "https" or not parts.hostname.endswith(".cdninstagram.com") or suffix not in {
+            "jpg", "jpeg", "png", "webp", "avif"
+        }:
+            return None
+        return Media(image, "image", label=f"Instagram {post_id}", suffix=suffix, platform="Instagram",
+                     purpose="image-preview")
+
+
+def instagram_public_photo(url, post_id, check_cancelled):
+    # Only the same anonymous post's published share image is eligible.
+    try:
+        if check_cancelled:
+            check_cancelled()
+        with fetch(url) as (final, response):
+            if instagram_photo_post(final) != post_id or content_type(response) != "text/html":
+                return None
+            parser = InstagramPostMetadata()
+            parser.feed(read_page_html(response, check_cancelled))
+            parser.close()
+            return parser.photo(post_id)
+    except AppError:
+        return None
+
+
 def scan_page(url, *, check_cancelled=None):
     with fetch(url) as (final, response):
         attachment = attachment_filename(response)
@@ -961,16 +1055,8 @@ def scan_page(url, *, check_cancelled=None):
             return final, "", [], True
         if content not in ("text/html", "application/xhtml+xml", ""):
             raise AppError("unsupported_page", 422)
-        data = io.BytesIO()
-        try:
-            progress = (lambda _size: check_cancelled()) if check_cancelled else None
-            copy_bounded(response, data, HTML_LIMIT, progress=progress)
-        except AppError as error:
-            if error.code == "too_large":
-                raise AppError("page_too_large", 413) from None
-            raise
         page = PageMedia(final)
-        html = decode_html(data.getvalue(), response)
+        html = read_page_html(response, check_cancelled)
         page.feed(html)
         page.close()
         title, items = page.result()
@@ -1132,6 +1218,12 @@ def inspect_source(index, url, fragment, *, check_cancelled=None):
         ):
             title = host
             report["issues"] = issues
+            if (post_id := instagram_photo_post(url)) and issues and all(
+                issue.get("error") == "upstream_status" and issue.get("detail") == 401 for issue in issues
+            ):
+                preview = instagram_public_photo(url, post_id, check_cancelled)
+                if preview:
+                    items.append(preview)
         else:
             if check_cancelled:
                 check_cancelled()
@@ -1144,7 +1236,9 @@ def inspect_source(index, url, fragment, *, check_cancelled=None):
                 generic = providers.resolve(target, generic=True, **options)
                 items.extend(item for raw in generic.get("items", []) if (item := provider_formats(raw, final)))
                 if not items:
-                    issues = generic.get("issues") or issues
+                    generic_issues = generic.get("issues", [])
+                    if not issues or any(issue.get("error") != "provider_failed" for issue in generic_issues):
+                        issues = generic_issues or issues
             if not items:
                 report["issues"] = issues
         if not items and not report["issues"]:
