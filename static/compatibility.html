@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#20213a">
+  <title>平台实测记录 · Page Media Saver</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/compatibility.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"><i></i></span><span>Page Media Saver</span></a>
+      <button type="button" class="language compat-language" id="language" lang="en">English</button>
+    </div>
+  </header>
+  <main class="layout compat-page">
+    <a class="compat-back" href="/"><span class="zh">返回工作台</span><span class="en" lang="en">Back to workspace</span></a>
+    <h1><span class="zh">平台实测记录</span><span class="en" lang="en">Platform test history</span></h1>
+    <p class="compat-note"><time datetime="2026-12-03">2026-12-03</time> ·
+      <span class="zh">包含 Windows 公网复测和此前样本。成功样本已完整下载并通过解码或文件校验。</span>
+      <span class="en" lang="en">Includes Windows live-network retests and earlier samples. Each verified sample downloaded in full and passed decoding or file validation.</span>
+    </p>
+    <section class="compat-body" id="platform-checks" aria-labelledby="compat-filter-label">
+      <div class="compat-tools">
+        <label class="compat-search" for="compat-search">
+          <span class="zh">搜索平台、素材或错误码</span>
+          <span class="en" lang="en">Search platforms, media or error codes</span>
+          <input type="search" id="compat-search" placeholder="例如 YouTube 或 429" autocomplete="off" aria-controls="compat-samples">
+        </label>
+        <div class="compat-filters" role="group" aria-labelledby="compat-filter-label">
+          <span id="compat-filter-label"><span class="zh">实测结果</span><span class="en" lang="en">Test outcome</span></span>
+          <button type="button" data-outcome="all" aria-pressed="true"><span class="zh">全部</span><span class="en" lang="en">All</span></button>
+          <button type="button" data-outcome="verified" aria-pressed="false"><span class="zh">有成功样本</span><span class="en" lang="en">Verified</span></button>
+          <button type="button" data-outcome="failed" aria-pressed="false"><span class="zh">未下到文件</span><span class="en" lang="en">Incomplete</span></button>
+        </div>
+      </div>
+      <p id="compat-count" class="compat-count" role="status"></p>
+      <table class="compat-table" id="compat-table">
+        <caption class="compat-caption"><span class="zh">各平台的实测样本和下载结果</span><span class="en" lang="en">Tested platform samples and download results</span></caption>
+        <thead><tr>
+          <th scope="col"><span class="zh">平台与素材</span><span class="en" lang="en">Platform and media</span></th>
+          <th scope="col"><span class="zh">实测结果</span><span class="en" lang="en">Test result</span></th>
+        </tr></thead>
+        <tbody id="compat-samples"></tbody>
+      </table>
+    </section>
+    <p class="compat-examples">
+      <span class="zh">公开测试样本</span><span class="en" lang="en">Public test samples</span>
+      <a href="https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4"><span class="zh">MDN 视频</span><span class="en" lang="en">MDN video</span></a>
+      <a href="https://commons.wikimedia.org/wiki/File:Example_image.png"><span class="zh">维基共享图片</span><span class="en" lang="en">Wikimedia image</span></a>
+    </p>
+  </main>
+</body>
+</html>

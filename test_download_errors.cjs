@@ -73,6 +73,40 @@ test("file preparation preserves upstream 429 and Retry-After even when the loca
   assert.match(target.textContent, /Saved.*file\.mp4/);
 });
 
+test("a caption cooldown identifies its source, preserves subtitle selection and sends no extra prepare request", async () => {
+  const calls = [];
+  let poll = 0;
+  const {context, element} = workspace(async (url, options = {}) => {
+    if (String(url).startsWith("/api/prepare/")) {
+      calls.push(JSON.parse(options.body));
+      return Response.json({ticket: "/api/prepared/q"});
+    }
+    if (options.method === "POST") return Response.json({released: true});
+    if (poll++ === 0) {
+      return Response.json({state: "working", stage: "rateLimited", retryAfter: 3, sourceStage: "subtitle"});
+    }
+    return Response.json({error: "upstream_status", detail: 429, retryAfter: 60, sourceStage: "subtitle"}, {status: 502});
+  });
+  const target = element("download-status");
+  const folder = element("folder-status");
+  const report = (key, progress) => {
+    context.progress = progress;
+    vm.runInContext(`status(element("download-status"), nativeProgress["${key}"], [progress]);`, context);
+    assert.match(target.textContent, /字幕请求.*3 秒后自动重试/);
+    context.status(folder, key, [1, 1, progress]);
+    assert.match(folder.textContent, /字幕请求.*3 秒后自动重试/);
+  };
+  await assert.rejects(context.prepareExport({url: "/api/file/s/1?format=2", subtitle: 7}, new AbortController().signal, report), issue => {
+    assert.equal(issue.sourceStage, "subtitle");
+    context.showError(target, issue);
+    assert.match(target.textContent, /字幕请求.*60 秒后重试.*不合并字幕/);
+    element("language").events.click();
+    assert.match(target.textContent, /requests for subtitles.*60 seconds.*No embedded subtitles/);
+    return true;
+  });
+  assert.deepEqual(calls, [{format: 2, subtitle: 7}]);
+});
+
 test("an HTML service failure keeps its HTTP status and is distinct from a source-site error", async () => {
   const {context, element} = workspace(async () => new Response("<h1>Gateway timeout</h1>",{status:504}));
   let issue;

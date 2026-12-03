@@ -19,6 +19,11 @@ const strings = {
     sourceNewLink: "请从当前来源页复制最新的素材链接。",
     sourceWait: "请稍后再试。",
     sourceRetryAfter: seconds => seconds === 0 ? "来源允许现在重试。" : `来源建议等待 ${seconds} 秒后重试。`,
+    sourceRateLimit: media => media ? `来源限制了${media}请求（HTTP 429）。` : "来源暂时限制了请求（HTTP 429）。",
+    sourceCaptionFallback: "如果正在合并字幕，可在卡片上选「不合并字幕」，再下载视频。",
+    sourceRateRetrying: ({retryAfter, sourceStage}) => t("sourceRateLimit", sourceStageLabel(sourceStage)) +
+      (retryAfter > 0 ? `将在 ${retryAfter} 秒后自动重试。` : "正在等待自动重试。"),
+    folderRateLimited: (index, count, progress) => t("sourceRateRetrying", progress),
     noResultDetails: "本次未取得素材，原因见下方的链接提示。",
 
     subtitle: "字幕",
@@ -236,6 +241,11 @@ const strings = {
     sourceNewLink: "Copy a current media link from the source page.",
     sourceWait: "Try again later.",
     sourceRetryAfter: seconds => seconds === 0 ? "The source allows another attempt now." : `The source requests a wait of ${seconds} seconds before retrying.`,
+    sourceRateLimit: media => media ? `The source rate-limited requests for ${media.toLowerCase()} (HTTP 429).` : "The source temporarily rate-limited requests (HTTP 429).",
+    sourceCaptionFallback: "If you are embedding subtitles, select No embedded subtitles on the card to download the video alone.",
+    sourceRateRetrying: ({retryAfter, sourceStage}) => t("sourceRateLimit", sourceStageLabel(sourceStage)) +
+      (retryAfter > 0 ? ` Retrying automatically in ${retryAfter} seconds.` : " Waiting to retry automatically."),
+    folderRateLimited: (index, count, progress) => t("sourceRateRetrying", progress),
     noResultDetails: "No media was retrieved. See the link details below.",
 
     subtitle: "Subtitles",
@@ -478,8 +488,19 @@ function t(key, ...args) {
   return typeof value === "function" ? value(...args) : value;
 }
 
+function sourceStageLabel(stage) {
+  return ["subtitle", "video", "audio"].includes(stage) ? t(stage) : "";
+}
+
 function messageText(key, args, stage) {
   if (!key) return "";
+  if (key === "upstream_status" && Number(args[0]) === 429) {
+    const [, delay, sourceStage] = args;
+    const prefix = stage ? t(stage) + " · " : "";
+    const wait = Number.isSafeInteger(delay) && delay >= 0 ? t("sourceRetryAfter", delay) : t("sourceWait");
+    return prefix + t("sourceRateLimit", sourceStageLabel(sourceStage)) + " " + wait +
+      (sourceStage === "subtitle" && stage !== "collectStage" ? " " + t("sourceCaptionFallback") : "");
+  }
   const reason = t(key, ...args);
   if (!stage) return reason;
   let hint;
@@ -488,10 +509,10 @@ function messageText(key, args, stage) {
     if (code === 401) hint = "sourceAuthenticate";
     else if (code === 403) hint = stage === "collectStage" ? "sourceCheckPage" : "sourceCheckFile";
     else if (code === 404 || code === 410) hint = "sourceNewLink";
-    else if (code === 429 || code >= 500) hint = "sourceWait";
+    else if (code >= 500) hint = "sourceWait";
   }
   const delay = args[1];
-  if (key === "upstream_status" && [429, 503].includes(Number(args[0])) && Number.isSafeInteger(delay) && delay >= 0) {
+  if (key === "upstream_status" && Number(args[0]) === 503 && Number.isSafeInteger(delay) && delay >= 0) {
     return t(stage) + " · " + reason + " " + t("sourceRetryAfter", delay);
   }
   return t(stage) + " · " + reason + (hint ? " " + t(hint) : "");
@@ -507,6 +528,7 @@ function status(target, key, args = [], error = false, stage = "") {
 }
 
 function issueArgs(issue) {
+  if (issue?.sourceStage) return [issue.detail, issue.retryAfter ?? null, issue.sourceStage];
   return Number.isSafeInteger(issue?.retryAfter) ? [issue.detail, issue.retryAfter] : [issue?.detail];
 }
 
@@ -649,6 +671,7 @@ function updateSubtitlePicker(picker, item) {
     select.disabled = optionKey !== "noEmbeddedSubtitle";
     const none = document.createElement("option");
     none.value = "";
+    none.defaultSelected = true;
     none.textContent = t(optionKey);
     select.replaceChildren(none);
     if (!select.disabled) {
@@ -976,7 +999,9 @@ function audioPreviewButton(item, content) {
     }
     try {
       prepared = await prepareDownload(fileUrl(item, formatIndex(item)), controller.signal, (stage, progress) => {
-        if (!controller.signal.aborted && stage === "folderDownloading") status(message, "nativeDownloading", [progress]);
+        if (!controller.signal.aborted && ["folderDownloading", "folderRateLimited"].includes(stage)) {
+          status(message, nativeProgress[stage], [progress]);
+        }
       });
       if (controller.signal.aborted) {
         void prepared.release();
@@ -1293,8 +1318,10 @@ function mediaCard(item) {
     text.textContent = t("attachSubtitle");
     const choice = document.createElement("select");
     choice.className = "quality";
+    choice.autocomplete = "off";
     choice.addEventListener("change", () => {
-      if (choice.value) chosenSubtitles.set(item.id, Number(choice.value));
+      const candidate = choice.value === "" ? undefined : Number(choice.value);
+      if (item.subtitleIds?.includes(candidate)) chosenSubtitles.set(item.id, candidate);
       else chosenSubtitles.delete(item.id);
       resetArchive();
       updateNamePreview();
@@ -1557,6 +1584,7 @@ downloadButton.addEventListener("click", () => {
 
 const nativeProgress = {
   embeddingSubtitles: "embeddingSubtitles",
+  folderRateLimited: "sourceRateRetrying",
   folderExtractingAudio: "nativeExtractingAudio",
   restartingSource: "restartingSource",
   refreshingSource: "refreshingSource",
@@ -1679,7 +1707,8 @@ async function prepareExport(file, signal, report) {
     return await prepareDownload(file.url, signal, report, file.subtitle);
   } catch (issue) {
     signal.throwIfAborted();
-    throw {error: issue?.error || "requestError", detail: issue?.detail, retryAfter: issue?.retryAfter, stage: "prepareStage"};
+    throw {error: issue?.error || "requestError", detail: issue?.detail, retryAfter: issue?.retryAfter,
+      sourceStage: issue?.sourceStage, stage: "prepareStage"};
   }
 }
 
@@ -1815,6 +1844,7 @@ function sizeLabel(bytes) {
 
 const folderStages = {
   embeddingSubtitles: "embeddingSubtitles",
+  rateLimited: "folderRateLimited",
   extractingAudio: "folderExtractingAudio",
   restarting: "restartingSource",
   refreshing: "refreshingSource",
@@ -2015,9 +2045,9 @@ async function saveFolderFiles(files, retry = null) {
       const { url, state } = file;
       active++;
       updateTotals();
-      const report = (key, { bytes = 0, total = 0, segmentsDone = 0, segmentsTotal = 0 } = {}) => {
+      const report = (key, { bytes = 0, total = 0, segmentsDone = 0, segmentsTotal = 0, retryAfter, sourceStage } = {}) => {
         if (controller.signal.aborted) return;
-        status(state, key, [index + 1, files.length, { bytes, total, segmentsDone, segmentsTotal }]);
+        status(state, key, [index + 1, files.length, { bytes, total, segmentsDone, segmentsTotal, retryAfter, sourceStage }]);
         if (files.length > 1) return;
         if (total || segmentsTotal) {
           folderProgress.max = total || segmentsTotal;
@@ -2085,7 +2115,7 @@ async function saveFolderFiles(files, retry = null) {
       }
       status(folderStatus, "folderCancelled", [previousSaved + saved]);
     } else {
-      status(folderStatus, folderSaveError(error), [error?.detail], true, "saveStage");
+      status(folderStatus, folderSaveError(error), issueArgs(error), true, "saveStage");
     }
   } finally {
     folderFailures = stillFailed.size ? {
@@ -2103,14 +2133,14 @@ async function saveFolderFiles(files, retry = null) {
   }
 }
 
-async function customArchive(files, signal) {
+async function customArchive(files, signal, report = () => {}) {
   const entries = [], skipped = [];
   let remaining = ExportRules.ZIP_LIMIT;
   for (const file of files) {
     signal.throwIfAborted();
     let prepared;
     try {
-      prepared = await prepareExport(file, signal, () => {});
+      prepared = await prepareExport(file, signal, report);
       if (!Number.isFinite(prepared.size) || prepared.size > remaining) throw {error: "too_large", detail: 80};
       const response = await fetch(prepared.url, {signal});
       if (!response.ok) throw await responseProblem(response);
@@ -2121,7 +2151,8 @@ async function customArchive(files, signal) {
     } catch (error) {
       signal.throwIfAborted();
       const key = error?.error || "requestError";
-      skipped.push({name: file.item.name, error: key, detail: error?.detail, retryAfter: error?.retryAfter, stage: error?.stage || "packStage"});
+      skipped.push({name: file.item.name, error: key, detail: error?.detail, retryAfter: error?.retryAfter,
+        sourceStage: error?.sourceStage, stage: error?.stage || "packStage"});
       if (files.length === 1) throw error;
     } finally { if (prepared) await prepared.release().catch(() => {}); }
   }
@@ -2145,7 +2176,11 @@ element("archive").addEventListener("click", async () => {
       || f.imageFormat !== "original");
     let blob, saved, skipped;
     if (custom) {
-      ({blob, saved, skipped} = await customArchive(files, controller.signal));
+      ({blob, saved, skipped} = await customArchive(files, controller.signal, (stage, progress) => {
+        if (archiveRequest !== controller) return;
+        if (stage === "folderRateLimited") status(archiveStatus, "sourceRateRetrying", [progress]);
+        else if (archiveStatus.dataset.message !== "packing") status(archiveStatus, "packing");
+      }));
     } else {
       const subtitles = files.filter(file => file.subtitle !== undefined).map(file => [file.item.id, file.subtitle]);
       const response = await request(`/api/archive/${results.scan}`, {

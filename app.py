@@ -17,6 +17,7 @@ from itertools import zip_longest
 import io
 import ipaddress
 import json
+from math import ceil
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -51,6 +52,8 @@ CONNECT_TIMEOUT = 6
 READ_TIMEOUT = 30
 MEDIA_TIME_LIMIT = 4 * 60 * 60
 MEDIA_CONNECTIONS = threading.BoundedSemaphore(12)
+DEFAULT_RETRY_AFTER = 12
+MAX_RATE_LIMIT_WAIT = 30
 # Two active collections can inspect four sources each. Abandoned blocking reads keep their slot.
 SOURCE_CONCURRENCY = 8
 SOURCE_WORKERS = ThreadPoolExecutor(max_workers=SOURCE_CONCURRENCY, thread_name_prefix="media-source")
@@ -103,6 +106,7 @@ MIME_BY_EXTENSION["oga"] = "audio/ogg"
 STATIC = Path(__file__).with_name("static")
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/compatibility": ("compatibility.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/caption-tools.js": ("caption-tools.js", "text/javascript; charset=utf-8"),
     "/clip-captions.js": ("clip-captions.js", "text/javascript; charset=utf-8"),
@@ -114,19 +118,66 @@ TLS = ssl.create_default_context()
 
 
 class AppError(Exception):
-    def __init__(self, code, status=400, detail=None, retry_after=None, *, origin_host=""):
+    def __init__(self, code, status=400, detail=None, retry_after=None, source_stage=None, *,
+                 origin_host="", cooling_down=False):
         super().__init__(code)
         self.code = code
         self.status = status
         self.detail = detail
         self.origin_host = origin_host
         self.retry_after = retry_after
+        self.source_stage = source_stage
+        self.cooling_down = cooling_down
 
     def payload(self):
         data = {"error": self.code, "detail": self.detail}
         if self.retry_after is not None:
             data["retryAfter"] = self.retry_after
+        if self.source_stage is not None:
+            data["sourceStage"] = self.source_stage
         return data
+
+
+class OriginCooldowns:
+    def __init__(self):
+        self.entries = OrderedDict()
+        self.lock = threading.Lock()
+
+    def claim(self, host):
+        with self.lock:
+            if host not in self.entries:
+                return None
+            until, probe = self.entries[host]
+            remaining = ceil(until - time.monotonic())
+            if remaining > 0 or probe is not None:
+                raise AppError("upstream_status", 502, 429, max(1, remaining), origin_host=host, cooling_down=True)
+            probe = object()
+            self.entries[host] = (until, probe)
+            return probe
+
+    def defer(self, host, delay):
+        now = time.monotonic()
+        with self.lock:
+            prior, _ = self.entries.get(host, (now, None))
+            until = max(prior, now + (DEFAULT_RETRY_AFTER if delay is None else delay))
+            self.entries[host] = (until, None)
+            self.entries.move_to_end(host)
+            if len(self.entries) > 256:
+                self.entries.popitem(last=False)
+            return ceil(until - now)
+
+    def release(self, host, probe):
+        if probe is not None:
+            with self.lock:
+                if self.entries.get(host, (None, None))[1] is probe:
+                    del self.entries[host]
+
+
+ORIGIN_COOLDOWNS = OriginCooldowns()
+
+
+def is_rate_limited(error):
+    return error.code == "upstream_status" and error.detail == 429
 
 
 def normalize_url(value):
@@ -236,12 +287,21 @@ def fetch(url, supplied_headers=()):
         parts = urlsplit(url)
         secure = parts.scheme == "https"
         port = 443 if secure else 80
-        addresses = public_addresses(parts.hostname, port)
-        connection = OriginConnection(parts.hostname, port, addresses, secure, proxy)
-        target = urlunsplit(("", "", parts.path, parts.query, ""))
+        probe = ORIGIN_COOLDOWNS.claim(parts.hostname)
+        connection = None
         try:
+            addresses = public_addresses(parts.hostname, port)
+            connection = OriginConnection(parts.hostname, port, addresses, secure, proxy)
+            target = urlunsplit(("", "", parts.path, parts.query, ""))
             connection.request("GET", target, headers=headers)
             with connection.getresponse() as response:
+                wait = None
+                if response.status in (429, 503):
+                    wait = providers.retry_after_seconds(response.getheader("Retry-After"))
+                if response.status == 429:
+                    wait = ORIGIN_COOLDOWNS.defer(parts.hostname, wait)
+                else:
+                    ORIGIN_COOLDOWNS.release(parts.hostname, probe)
                 if response.status in (301, 302, 303, 307, 308):
                     location = response.getheader("Location")
                     if not location:
@@ -252,8 +312,6 @@ def fetch(url, supplied_headers=()):
                         raise AppError("redirect_failed", 502) from None
                     continue
                 if response.status != 200 and not (response.status == 206 and "Range" in headers):
-                    wait = (providers.retry_after_seconds(response.getheader("Retry-After"))
-                            if response.status in {429, 503} else None)
                     raise AppError("upstream_status", 502, response.status, wait, origin_host=parts.hostname)
                 if response.getheader("Content-Encoding", "identity").lower() != "identity":
                     raise AppError("unsupported_encoding", 502)
@@ -266,7 +324,9 @@ def fetch(url, supplied_headers=()):
         except (OSError, http.client.HTTPException):
             raise AppError("upstream_failed", 502) from None
         finally:
-            connection.close()
+            ORIGIN_COOLDOWNS.release(parts.hostname, probe)
+            if connection is not None:
+                connection.close()
     raise AppError("redirect_failed", 502)
 
 
@@ -300,7 +360,7 @@ def transient_error(error):
 class MediaReader:
     """Recover a source response without ever emitting the same bytes twice."""
 
-    def __init__(self, url, headers, stack, deadline, check, window, read_retries):
+    def __init__(self, url, headers, stack, deadline, check, window, read_retries, transfer, source_stage):
         self.url = url
         self.request_headers = dict(headers)
         self.stack = stack
@@ -317,6 +377,9 @@ class MediaReader:
         self.digest = hashlib.sha256()
         self.retries = 0
         self.read_retries = read_retries
+        self.transfer = transfer
+        self.source_stage = source_stage
+        self.rate_retries = 0
         self.direct_cdn = bool(window)
         self.pin_redirect = self.direct_cdn
         self.verify_end = False
@@ -447,15 +510,22 @@ class MediaReader:
                 self.stack.close()
                 if not isinstance(error, AppError):
                     error = AppError("source_timeout" if isinstance(error, TimeoutError) else "upstream_failed", 502)
-                retries = self.read_retries if error.code in {"source_timeout", "upstream_failed"} else 4
-                if not transient_error(error) or self.retries >= retries:
-                    raise error
-                delay = 0.25 * 2 ** self.retries
-                self.retries += 1
-                until = time.monotonic() + delay
-                while (remaining := until - time.monotonic()) > 0:
-                    self.check_active()
-                    time.sleep(min(0.25, remaining))
+                if is_rate_limited(error):
+                    error.source_stage = self.source_stage
+                    if not self.transfer or (self.rate_retries and not error.cooling_down):
+                        raise error
+                    self.rate_retries += not error.cooling_down
+                    self.transfer.wait_rate_limit(error, self.deadline, self.check_active)
+                else:
+                    retries = self.read_retries if error.code in {"source_timeout", "upstream_failed"} else 4
+                    if not transient_error(error) or self.retries >= retries:
+                        raise error
+                    delay = 0.25 * 2 ** self.retries
+                    self.retries += 1
+                    until = time.monotonic() + delay
+                    while (remaining := until - time.monotonic()) > 0:
+                        self.check_active()
+                        time.sleep(min(0.25, remaining))
             try:
                 self.open()
                 return
@@ -491,12 +561,13 @@ class MediaReader:
 
 
 @contextmanager
-def fetch_media(url, headers, deadline, progress=None, *, direct_track=False, read_retries=4):
+def fetch_media(url, headers, deadline, progress=None, *, direct_track=False, read_retries=4,
+                transfer=None, source_stage=None):
     stack = ExitStack()
     try:
         host = urlsplit(url).hostname or ""
         window = 2 * MIB if direct_track and host.endswith(".googlevideo.com") else 0
-        reader = MediaReader(url, headers, stack, deadline, progress, window, read_retries)
+        reader = MediaReader(url, headers, stack, deadline, progress, window, read_retries, transfer, source_stage)
         reader.reopen()
         yield reader.final, reader
     finally:
@@ -1488,6 +1559,8 @@ class Transfer:
         self.bytes = 0
         self.segments_done = 0
         self.segments_total = 0
+        self.rate_waits = {}
+        self.rate_cutoff = None
 
     def check(self):
         if self.cancelled.is_set():
@@ -1512,8 +1585,34 @@ class Transfer:
 
     def snapshot(self):
         with self.lock:
-            return {"stage": self.stage, "bytes": self.bytes,
-                    "segmentsDone": self.segments_done, "segmentsTotal": self.segments_total}
+            result = {"stage": self.stage, "bytes": self.bytes,
+                      "segmentsDone": self.segments_done, "segmentsTotal": self.segments_total}
+            if self.rate_waits:
+                until, stage = max(self.rate_waits.values(), key=lambda wait: wait[0])
+                result.update(stage="rateLimited", retryAfter=max(0, ceil(until - time.monotonic())))
+                if stage:
+                    result["sourceStage"] = stage
+            return result
+
+    def wait_rate_limit(self, error, deadline, check_active):
+        now = time.monotonic()
+        delay = error.retry_after if error.retry_after is not None else DEFAULT_RETRY_AFTER
+        until = now + delay
+        marker = object()
+        with self.lock:
+            if self.rate_cutoff is None:
+                self.rate_cutoff = now + MAX_RATE_LIMIT_WAIT
+            if until > min(deadline, self.rate_cutoff):
+                raise error
+            self.rate_waits[marker] = (until, error.source_stage)
+        try:
+            while (remaining := until - time.monotonic()) > 0:
+                check_active()
+                self.cancelled.wait(min(0.25, remaining))
+            check_active()
+        finally:
+            with self.lock:
+                del self.rate_waits[marker]
 
     def segments(self, *, total=0, done=0):
         with self.lock:
@@ -1714,7 +1813,7 @@ class PreparedDownloads:
                 error = AppError("disk_full", 507) if no_space else AppError("upstream_failed", 502)
             with self.lock:
                 job.state = "failed"
-                job.error = (error.code, error.status, error.detail, error.retry_after)
+                job.error = (error.code, error.status, error.detail, error.retry_after, error.source_stage)
         finally:
             context.close()
             with self.lock:
@@ -1829,8 +1928,9 @@ def hls_timeline_tag(line):
     return line
 
 
-def load_hls_playlist(url, headers, depth=0, progress=None):
-    with fetch_media(url, headers, time.monotonic() + 90, progress) as (origin, response):
+def load_hls_playlist(url, headers, depth=0, progress=None, *, transfer=None, source_stage=None):
+    with fetch_media(url, headers, time.monotonic() + 90, progress,
+                     transfer=transfer, source_stage=source_stage) as (origin, response):
         data = io.BytesIO()
         copy_bounded(response, data, MIB // 2, progress=(lambda _: progress(0)) if progress else None)
     lines = [line.strip() for line in data.getvalue().decode("utf-8-sig", "replace").splitlines()
@@ -1855,7 +1955,8 @@ def load_hls_playlist(url, headers, depth=0, progress=None):
             variants.append((int(height[1]) if height else 0, int(rate[1]) if rate else 0, address))
     if variants and depth < 2:
         _, _, address = max(variants)
-        return load_hls_playlist(urljoin(origin, address), headers, depth + 1, progress)
+        return load_hls_playlist(urljoin(origin, address), headers, depth + 1, progress,
+                                 transfer=transfer, source_stage=source_stage)
     if "#EXT-X-ENDLIST" not in lines:
         raise AppError("stream_unsupported", 422)
     segments = [line for line in lines[1:] if not line.startswith("#")]
@@ -1925,7 +2026,8 @@ class RenewableHls:
             track = fresh.tracks[self.track_index]
             if track.mode != "hls" or track.format_id != self.item.tracks[self.track_index].format_id:
                 raise AppError("source_changed", 409, "hls_format")
-            playlist = load_hls_playlist(track.url, track.headers, progress=progress)
+            playlist = load_hls_playlist(track.url, track.headers, progress=progress,
+                                         transfer=transfer, source_stage=track.kind)
             original = self.original
             if (playlist.timeline != original.timeline or playlist.init != original.init
                     or len(playlist.segments) != len(original.segments)):
@@ -1951,7 +2053,7 @@ def track_mime(final, response, track):
     return mime
 
 
-def copy_segments(segments, headers, output, limit, deadline, progress, transfer, renewable=None):
+def copy_segments(segments, headers, output, limit, deadline, progress, transfer, renewable=None, *, source_stage=None):
     if not segments:
         raise AppError("stream_unsupported", 422)
     if transfer:
@@ -1977,7 +2079,8 @@ def copy_segments(segments, headers, output, limit, deadline, progress, transfer
         while True:
             try:
                 retries = 1 if renewable and renewable.refreshes < 2 else 4
-                with fetch_media(current[0][index], current[1], deadline, record, read_retries=retries) as (_, response):
+                with fetch_media(current[0][index], current[1], deadline, record, read_retries=retries,
+                                 transfer=transfer, source_stage=source_stage) as (_, response):
                     mime = content_type(response)
                     if (mime and not mime.startswith(("video/", "audio/"))
                             and mime not in {"application/mp4", "application/octet-stream", "binary/octet-stream"}):
@@ -2036,7 +2139,8 @@ def copy_segments(segments, headers, output, limit, deadline, progress, transfer
 
 def copy_track(track, file, limit, deadline, progress=None, transfer=None, item=None):
     if track.mode == "file":
-        with fetch_media(track.url, track.headers, deadline, progress, direct_track=True) as (final, response):
+        with fetch_media(track.url, track.headers, deadline, progress, direct_track=True,
+                         transfer=transfer, source_stage=track.kind) as (final, response):
             mime = track_mime(final, response, track)
             size = copy_bounded(response, file, limit, deadline, progress)
         if not size:
@@ -2046,11 +2150,13 @@ def copy_track(track, file, limit, deadline, progress=None, transfer=None, item=
     renewable = None
     segments, init = track.fragments, False
     if track.mode == "hls":
-        playlist = load_hls_playlist(track.url, track.headers, progress=progress)
+        playlist = load_hls_playlist(track.url, track.headers, progress=progress,
+                                     transfer=transfer, source_stage=track.kind)
         segments, init = playlist.segments, playlist.init
         if item and item.source_page and track.format_id and youtube_piece_key(segments[0]):
             renewable = RenewableHls(playlist, track, item)
-    size = copy_segments(segments, track.headers, file, limit, deadline, progress, transfer, renewable)
+    size = copy_segments(segments, track.headers, file, limit, deadline, progress, transfer, renewable,
+                         source_stage=track.kind)
     file.seek(0)
     signature = file.read(8)
     file.seek(0)
@@ -2307,8 +2413,11 @@ def open_media_file(item, limit, preview, transfer, stream, *, named=False):
             yield name, mime, size, file
         return
     with download_buffer(item, transfer, named=named) as file:
+        kind = track.kind if track else item.kind
+        source_stage = kind if not preview and kind in {"video", "audio", "subtitle"} else None
         with fetch_media(track.url if track else source, track.headers if track else item.headers,
-                         deadline, progress, direct_track=bool(track)) as (final, response):
+                         deadline, progress, direct_track=bool(track), transfer=transfer,
+                         source_stage=source_stage) as (final, response):
             attachment = "" if track or preview else attachment_filename(response)
             if track:
                 mime = track_mime(final, response, track)
@@ -2345,10 +2454,11 @@ def build_archive(items, output):
     skipped = []
     used_bytes = 0
     used_names = set()
+    transfer = Transfer()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as archive:
         for item in items:
             try:
-                with media_file(item, ARCHIVE_LIMIT - used_bytes) as (name, _, size, file):
+                with media_file(item, ARCHIVE_LIMIT - used_bytes, transfer=transfer) as (name, _, size, file):
                     stem = PurePosixPath(name).stem
                     suffix = PurePosixPath(name).suffix
                     sequence = 2

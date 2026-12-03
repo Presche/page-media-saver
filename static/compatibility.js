@@ -48,36 +48,14 @@
   const panel = document.getElementById("platform-checks");
   const body = document.getElementById("compat-samples");
   const filters = panel.querySelectorAll("[data-outcome]");
+  const search = document.getElementById("compat-search");
+  const count = document.getElementById("compat-count");
+  const table = document.getElementById("compat-table");
+  const language = document.getElementById("language");
+  let outcomeFilter = "all";
 
-  const exampleLinks = {
-    video: "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
-    image: "https://commons.wikimedia.org/wiki/File:Example_image.png"
-  };
-  const field = document.getElementById("url");
-  const feedback = document.getElementById("compat-feedback");
-  for (const button of panel.querySelectorAll("[data-example]")) {
-    button.addEventListener("click", () => {
-      const sample = exampleLinks[button.dataset.example];
-      const links = readLinks(field.value);
-      feedback.replaceChildren();
-      if (links.includes(sample)) {
-        bilingual(feedback, ["输入框中已有这条样本链接。", "This sample is already in the link box."]);
-        return;
-      }
-      if (links.length >= 8) {
-        bilingual(feedback, ["每次最多查找 8 条链接。请先移除一条再添加样本。", "The limit is eight links. Remove a link before adding a sample."]);
-        return;
-      }
-      const separator = field.value && !field.value.endsWith("\n") ? "\n" : "";
-      const value = field.value + separator + sample;
-      if (field.maxLength > 0 && value.length > field.maxLength) {
-        bilingual(feedback, ["输入文字已达到长度上限，请先缩短分享文字。", "The link box is full. Shorten the share text first."]);
-        return;
-      }
-      field.value = value;
-      bilingual(feedback, ["已填入样本，点击「查找素材」开始。", "Sample added. Choose Find media to start."]);
-      field.focus();
-    });
+  function normalize(value) {
+    return value.normalize("NFKC").toLowerCase();
   }
 
   function bilingual(container, [zh, en]) {
@@ -90,7 +68,7 @@
     }
   }
 
-  for (const [site, kind, version, outcome, zh, en] of samples) {
+  const entries = samples.map(([site, kind, version, outcome, zh, en]) => {
     const row = document.createElement("tr");
     row.dataset.result = outcome;
     const heading = document.createElement("th");
@@ -108,16 +86,39 @@
     bilingual(cell, [zh, en]);
     row.append(heading, cell);
     body.append(row);
+    const text = normalize([site, ...labels[kind], version, ...labels[outcome], zh, en].join(" "));
+    return {row, text, outcome};
+  });
+
+  function filterEntries() {
+    const query = normalize(search.value).trim().split(/\s+/u).filter(Boolean);
+    let visible = 0;
+    for (const {row, text, outcome} of entries) {
+      const matchesOutcome = outcomeFilter === "all" || (outcome === "verified") === (outcomeFilter === "verified");
+      row.hidden = !matchesOutcome || !query.every(term => text.includes(term));
+      if (!row.hidden) visible++;
+    }
+    table.hidden = visible === 0;
+    count.replaceChildren();
+    bilingual(count, visible ? [`${visible} 条记录`, `${visible} ${visible === 1 ? "entry" : "entries"}`]
+      : ["没有匹配的实测记录。", "No matching test results."]);
   }
 
   for (const button of filters) {
     button.addEventListener("click", () => {
-      const outcome = button.dataset.outcome;
+      outcomeFilter = button.dataset.outcome;
       for (const control of filters) control.setAttribute("aria-pressed", String(control === button));
-      for (const row of body.rows) {
-        const verified = row.dataset.result === "verified";
-        row.hidden = (outcome === "verified" && !verified) || (outcome === "failed" && verified);
-      }
+      filterEntries();
     });
   }
+  search.addEventListener("input", filterEntries);
+  language.addEventListener("click", () => {
+    const english = document.documentElement.lang !== "en";
+    document.documentElement.lang = english ? "en" : "zh-CN";
+    document.title = english ? "Platform test history · Page Media Saver" : "平台实测记录 · Page Media Saver";
+    language.lang = english ? "zh-CN" : "en";
+    language.textContent = english ? "简体中文" : "English";
+    search.placeholder = english ? "e.g. YouTube or 429" : "例如 YouTube 或 429";
+  });
+  filterEntries();
 })();

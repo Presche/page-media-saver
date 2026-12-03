@@ -27,7 +27,7 @@ class VimeoTests(unittest.TestCase):
         ]:
             record = f"#EXTM3U\n{tag}\n#EXTINF:2.0,\none.ts\n#EXT-X-ENDLIST\n".encode()
             @contextmanager
-            def read(url, *args):
+            def read(url, *args, **options):
                 self.assertEqual(url, playlist)
                 response = io.BytesIO(record)
                 response.length = len(record)

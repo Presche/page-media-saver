@@ -117,6 +117,7 @@ class AppTest(unittest.TestCase):
             connection.sock = ExampleMedia()
 
         for fixture in (
+            patch("app.ORIGIN_COOLDOWNS", app.OriginCooldowns()),
             patch("app.public_addresses", side_effect=resolve),
             patch.object(app.OriginConnection, "connect", connect),
         ):

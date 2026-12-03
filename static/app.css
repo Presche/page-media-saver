@@ -385,33 +385,32 @@ h1 { font-size: clamp(32px, 4vw, 56px); letter-spacing: -.055em; font-weight: 74
 .device-range input,.device-range select { width:100%; }
 #device-preview strong { display:block; margin-bottom:7px; }
 
-.compatibility { margin: 12px 0 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.compatibility summary { padding: 11px 15px; color: var(--dark-green); cursor: pointer; font-size: 14px; font-weight: 650; }
-.compat-body { padding: 0 15px 14px; font-size: 13px; overflow-wrap: anywhere; }
-.compat-note { margin: 0 0 12px; max-width: 80ch; color: var(--muted); line-height: 1.5; }
-.compat-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.compat-examples strong { margin-inline-end: 4px; }
-.compat-examples button { font-size: 13px; }
-#compat-feedback { margin: 6px 0 12px; }
-@media (max-width: 640px) {
-  .compat-examples strong { flex-basis: 100%; }
-  .compat-examples button { min-height: 44px; }
-}
-.compat-filters { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
-.compat-filters > span { margin-right: 3px; }
-.compat-filters button { padding: 5px 9px; background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+.work-footer { margin-top: 0; color: var(--muted); font-size: 13px; }
+.work-footer a, .compat-back, .compat-examples a { text-decoration: underline; text-underline-offset: 3px; }
+.compat-page { max-width: 960px; }
+.compat-language { margin-inline-start: auto; }
+.compat-back { display: inline-block; margin-bottom: 18px; color: var(--dark-green); font-size: 14px; }
+.compat-note { margin-bottom: 20px; max-width: 80ch; color: var(--muted); line-height: 1.55; }
+.compat-body { padding: clamp(14px, 2.6vw, 26px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: 14px; overflow-wrap: anywhere; }
+.compat-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 14px 24px; }
+.compat-search { display: grid; flex: 1 1 250px; gap: 6px; min-width: 0; max-width: 360px; color: var(--muted); }
+.compat-search input { width: 100%; min-height: 44px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fff; font-size: 16px; }
+.compat-filters { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.compat-filters > span { margin-inline-end: 3px; color: var(--muted); }
+.compat-filters button { min-height: 44px; padding: 7px 10px; background: transparent; border: 1px solid var(--line); border-radius: 8px; }
 .compat-filters button[aria-pressed="true"] { background: var(--dark-green); color: white; border-color: var(--dark-green); }
-.compat-table { width: 100%; border-collapse: collapse; margin-top: 12px; text-align: start; line-height: 1.4; }
-.compat-table th, .compat-table td { vertical-align: top; padding: 7px 5px; border-top: 1px solid var(--line); text-align: start; }
-.compat-table th:first-child { width: 32%; }
+.compat-count { margin: 16px 0 8px; color: var(--muted); font-size: 13px; }
+.compat-table { width: 100%; border-collapse: collapse; text-align: start; line-height: 1.5; }
+.compat-table th, .compat-table td { vertical-align: top; padding: 10px 6px; border-top: 1px solid var(--line); text-align: start; }
+.compat-table th:first-child { width: 25%; }
 .compat-table tbody th { font-weight: 600; }
 .compat-meta { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); font-weight: 400; }
 .compat-outcome { display: block; font-weight: 650; }
 .compat-table tr[data-result="verified"] .compat-outcome { color: #295f40; }
 .compat-caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.compat-examples { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 18px; font-size: 13px; color: var(--muted); }
 @media (max-width: 760px) {
-  .compat-filters button { min-height: 40px; }
-  .compat-table th:first-child { width: 37%; }
+  .compat-table th:first-child { width: 34%; }
 }
 
 .caption-panel { border-block:1px solid var(--line); margin-top:12px; padding:10px 0; }

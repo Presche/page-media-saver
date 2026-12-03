@@ -12,7 +12,6 @@
   <script src="/caption-tools.js" defer></script>
   <script src="/clip-captions.js" defer></script>
   <script src="/device-tools.js" defer></script>
-  <script src="/compatibility.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#heading"><span class="zh">跳到工作区</span><span class="en" lang="en">Skip to workspace</span></a>
@@ -69,35 +68,6 @@
         <p id="device-status" class="status" role="status"></p>
       </section>
     </div>
-    <details class="compatibility" id="platform-checks">
-      <summary><span class="zh">哪些平台实测过？</span><span class="en" lang="en">Which platforms have been tested?</span></summary>
-      <div class="compat-body">
-        <p class="compat-note"><time datetime="2026-12-03">2026-12-03</time> ·
-          <span class="zh">包含 Windows 公网复测和此前样本。「已有成功样本」表示至少有一次下载了完整文件，并通过解码或文件格式校验。</span>
-          <span class="en" lang="en">Includes Windows live-network retests and earlier samples. A verified sample downloaded in full and passed decoding or a file format check.</span>
-        </p>
-        <div class="compat-examples" role="group" aria-labelledby="compat-example-label">
-          <strong id="compat-example-label"><span class="zh">用样本测试当前网络</span><span class="en" lang="en">Test your connection with a sample</span></strong>
-          <button class="quiet" type="button" data-example="video"><span class="zh">填入 MDN 视频</span><span class="en" lang="en">Add MDN video</span></button>
-          <button class="quiet" type="button" data-example="image"><span class="zh">填入维基共享图片</span><span class="en" lang="en">Add Wikimedia image</span></button>
-        </div>
-        <p id="compat-feedback" class="hint" role="status"></p>
-        <div class="compat-filters" role="group" aria-labelledby="compat-filter-label">
-          <span id="compat-filter-label"><span class="zh">查看结果</span><span class="en" lang="en">Show results</span></span>
-          <button type="button" data-outcome="all" aria-pressed="true"><span class="zh">全部</span><span class="en" lang="en">All</span></button>
-          <button type="button" data-outcome="verified" aria-pressed="false"><span class="zh">有成功样本</span><span class="en" lang="en">Verified</span></button>
-          <button type="button" data-outcome="failed" aria-pressed="false"><span class="zh">未下到文件</span><span class="en" lang="en">Incomplete</span></button>
-        </div>
-        <table class="compat-table">
-          <caption class="compat-caption"><span class="zh">各平台的实测样本和下载结果</span><span class="en" lang="en">Tested platform samples and download results</span></caption>
-          <thead><tr>
-            <th scope="col"><span class="zh">平台与素材</span><span class="en" lang="en">Platform and media</span></th>
-            <th scope="col"><span class="zh">实测结果</span><span class="en" lang="en">Test result</span></th>
-          </tr></thead>
-          <tbody id="compat-samples"></tbody>
-        </table>
-      </div>
-    </details>
     <div id="browser-downloads" hidden></div>
     <div id="folder-transfer" class="folder-transfer" hidden>
       <div>
@@ -226,5 +196,8 @@
       </details>
     </div>
   </main>
+  <footer class="layout work-footer">
+    <a href="/compatibility"><span class="zh">平台实测记录</span><span class="en" lang="en">Platform test history</span></a>
+  </footer>
 </body>
 </html>

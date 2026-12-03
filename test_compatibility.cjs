@@ -6,13 +6,13 @@ const { join } = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const html = readFileSync(join(__dirname, "static", "index.html"), "utf8");
+const home = readFileSync(join(__dirname, "static", "index.html"), "utf8");
+const html = readFileSync(join(__dirname, "static", "compatibility.html"), "utf8");
 const script = readFileSync(join(__dirname, "static", "compatibility.js"), "utf8");
 
 function element() {
   return {
     dataset: {}, children: [], hidden: false,
-    focus() { this.focused = true; },
     replaceChildren(...children) { this.children = children; },
     append(...children) { this.children.push(...children); },
     setAttribute(key, value) { this[key] = value; },
@@ -28,22 +28,29 @@ function openPanel() {
   });
   const body = element();
   body.rows = body.children;
-  const samples = ["video", "image"].map(example => Object.assign(element(), {dataset: {example}}));
-  const field = Object.assign(element(), {value: "", maxLength: 65544});
-  const feedback = element();
-  const panel = {querySelectorAll: selector => selector === "[data-example]" ? samples : filters};
-  const nodes = {"platform-checks": panel, "compat-samples": body, url: field, "compat-feedback": feedback};
-  vm.runInNewContext(script, {readLinks: value => [...new Set(value.match(/https?:\/\/[^\s]+/g) || [])], document: {
+  const search = Object.assign(element(), {value: ""});
+  const count = element();
+  const table = element();
+  const language = element();
+  const panel = {querySelectorAll: () => filters};
+  const nodes = {"platform-checks": panel, "compat-samples": body, "compat-search": search,
+    "compat-table": table, "compat-count": count, language};
+  const document = {
+    documentElement: {lang: "zh-CN"},
     getElementById: id => nodes[id],
     createElement: element
-  }});
-  return {body, filters, samples, field, feedback};
+  };
+  vm.runInNewContext(script, {document});
+  return {body, filters, search, count, table, language, document};
 }
 
-test("platform disclosure is collapsed, labelled and uses a native summary", () => {
-  assert.match(html, /<details class="compatibility" id="platform-checks">\s*<summary>/);
+test("the workspace has only a link to the standalone platform test page", () => {
+  assert.match(home, /<footer[^>]*>\s*<a href="\/compatibility">/);
+  assert.doesNotMatch(home, /platform-checks|compat-samples|compatibility\.js|data-example/);
   assert.match(html, /scope="col"[\s\S]+id="compat-samples"/);
+  assert.match(html, /<input type="search" id="compat-search"/);
   assert.match(html, /<script src="\/compatibility\.js" defer><\/script>/);
+  assert.doesNotMatch(html, /<script src="\/app\.js"/);
 });
 
 test("filtering keeps observed outcomes separate by media type, version and language", () => {
@@ -93,33 +100,39 @@ test("platform rows distinguish verified original videos, share previews and sou
   assert.match(summary("Pornhub", "Gallery", "unavailable"), /HTTP 404 and 410/);
 });
 
-test("sample buttons append each verified URL once without replacing pasted text", () => {
-  const {samples, field, feedback} = openPanel();
-  const original = "来自朋友的分享： https://example.org/one  ";
-  field.value = original;
-  samples[0].click();
-  const video = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4";
-  const picture = "https://commons.wikimedia.org/wiki/File:Example_image.png";
-  assert.equal(field.value, original + "\n" + video);
-  samples[0].click();
-  assert.equal(field.value, original + "\n" + video);
-  assert.match(feedback.children[1].textContent, /already/);
-  samples[1].click();
-  assert.equal(field.value, original + "\n" + video + "\n" + picture);
-  assert.equal(field.focused, true);
-  assert.match(feedback.children[0].textContent, /查找素材/);
+test("search combines platform, media and error matching with the outcome filter", () => {
+  const {body, filters, search, count, table} = openPanel();
+  const visible = () => body.rows.filter(row => !row.hidden);
+  search.value = "INSTAGRAM 图片 ４０１";
+  search.input();
+  assert.equal(visible().length, 1);
+  assert.equal(visible()[0].children[0].textContent, "Instagram");
+  assert.equal(count.children[1].textContent, "1 entry");
+  filters[2].click();
+  assert.equal(visible().length, 0);
+  assert.equal(table.hidden, true);
+  assert.match(count.children[0].textContent, /没有匹配/);
+  search.value = "404 gallery";
+  search.input();
+  assert.equal(table.hidden, false);
+  assert.deepEqual(visible().map(row => row.children[0].textContent), ["XVideos", "Pornhub"]);
+  search.value = "";
+  search.input();
+  assert.ok(visible().length > 2);
+  assert.equal(filters[2]["aria-pressed"], "true");
 });
 
-test("sample insertion preserves all input when eight distinct links or the text limit are reached", () => {
-  const {samples, field, feedback} = openPanel();
-  const full = Array.from({length: 8}, (_, i) => "https://example.org/" + i).join("\n");
-  field.value = full;
-  samples[0].click();
-  assert.equal(field.value, full);
-  assert.match(feedback.children[1].textContent, /eight/);
-  field.value = "Some shared text";
-  field.maxLength = 18;
-  samples[1].click();
-  assert.equal(field.value, "Some shared text");
-  assert.match(feedback.children[1].textContent, /full/);
+test("the report switches language without clearing a search", () => {
+  const {body, search, language, document} = openPanel();
+  search.value = "bilibili";
+  search.input();
+  language.click();
+  assert.equal(document.documentElement.lang, "en");
+  assert.match(search.placeholder, /YouTube/);
+  assert.equal(language.lang, "zh-CN");
+  assert.equal(search.value, "bilibili");
+  assert.deepEqual(body.rows.filter(row => !row.hidden).map(row => row.children[0].textContent), ["Bilibili"]);
+  language.click();
+  assert.equal(document.documentElement.lang, "zh-CN");
+  assert.equal(language.textContent, "English");
 });

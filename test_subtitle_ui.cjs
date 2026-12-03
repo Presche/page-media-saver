@@ -74,6 +74,8 @@ test("linked subtitles move into the existing video card; the explicit subtitle 
   assert.equal(gallery.children[0], movieCard);
   assert.equal(picker.hidden, false);
   assert.deepEqual(picker.lastElementChild.children.map(option => option.textContent), ["不合并字幕", "英语 · 原始自动字幕"]);
+  assert.equal(picker.lastElementChild.children[0].defaultSelected, true);
+  assert.equal(picker.lastElementChild.value, "");
   assert.equal(filters[0].textContent, "全部 2");
   assert.equal(filters[2].textContent, "字幕 2");
   assert.deepEqual(gallery.children.map(card => card.dataset.assetId), [1, 2]);
@@ -88,9 +90,14 @@ test("download snapshots preserve subtitle ID zero and omit subtitles for unsupp
   const card = element("gallery").children[0];
   const choice = card.querySelector(".asset-subtitles").lastElementChild;
   const quality = card.querySelector(".quality");
+  // A browser restoring a displayed select value must not attach a caption by default.
+  choice.value = "0";
+  run("selected.add(movie.id)");
+  assert.equal(run("snapshotExports(selectedFiles())[0].subtitle"), undefined);
+  run("renderGallery(true)");
+  assert.equal(choice.value, "");
   choice.value = "0";
   choice.events.change();
-  run("selected.add(movie.id)");
   const [snapshot] = run("snapshotExports(selectedFiles())");
   assert.equal(snapshot.subtitle, 0);
   const tag = " - captions-en-orig";
