@@ -148,16 +148,16 @@ class MediaRequestTests(unittest.TestCase):
                     self.assertEqual(error, {"error": "upstream_status", "detail": status, "retryAfter": delay})
                 self.assertEqual(calls, ["example.test"])
 
-    def test_caption_waits_and_retries_on_the_same_ticket(self):
-        caption = app.Media("https://example.test/fi.vtt", "subtitle", suffix="vtt")
-        scan = self.server.scans.put([caption])
-        payload = b"WEBVTT\n\n00:00.000 --> 00:01.000\nHei\n"
+    def test_video_can_retry_on_the_same_ticket_with_upstream_wait(self):
+        video = app.Media("https://example.test/movie.mp4", "video", suffix="mp4")
+        scan = self.server.scans.put([video])
+        payload = b"video payload"
         calls = []
 
         def origin(connection):
             calls.append(time.monotonic())
             wire = (b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n"
-                    if len(calls) == 1 else b"HTTP/1.1 200 OK\r\nContent-Type: text/vtt\r\n\r\n" + payload)
+                    if len(calls) == 1 else b"HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\n\r\n" + payload)
             connection.sock = test_app.MemorySocket(wire)
 
         with patch.object(app.OriginConnection, "connect", origin):
@@ -174,7 +174,7 @@ class MediaRequestTests(unittest.TestCase):
                     break
                 time.sleep(0.01)
             self.assertIsNotNone(seen)
-            self.assertEqual(seen["sourceStage"], "subtitle")
+            self.assertEqual(seen["sourceStage"], "video")
             self.assertEqual(seen["retryAfter"], 1)
             self.assertEqual(len(calls), 2)
             self.assertGreaterEqual(calls[1] - calls[0], 1)
@@ -182,8 +182,8 @@ class MediaRequestTests(unittest.TestCase):
                 self.assertEqual(response.read(), payload)
 
     def test_only_one_attempt_is_retried_when_the_source_remains_rate_limited(self):
-        caption = app.Media("https://example.test/fi.vtt", "subtitle", suffix="vtt")
-        scan = self.server.scans.put([caption])
+        video = app.Media("https://example.test/movie.mp4", "video", suffix="mp4")
+        scan = self.server.scans.put([video])
         calls = []
 
         def origin(connection):
@@ -196,25 +196,74 @@ class MediaRequestTests(unittest.TestCase):
             with self.request(f"/api/prepare/{scan}/0", {"format": 0}) as response:
                 ticket = json.load(response)["ticket"]
             self.assertEqual(self.wait_prepared(ticket), {
-                "error": "upstream_status", "detail": 429, "retryAfter": 0, "sourceStage": "subtitle",
+                "error": "upstream_status", "detail": 429, "retryAfter": 0, "sourceStage": "video",
             })
         self.assertEqual(len(calls), 2)
+
+    def test_caption_429_stops_automatically_and_only_reports_actual_upstream_timing(self):
+        caption = app.Media("https://example.test/nl.vtt", "subtitle", suffix="vtt")
+        video = app.Media("https://example.test/movie.mp4", "video", suffix="mp4", subtitle_urls=(caption.url,))
+        scan = self.server.scans.put([video, caption])
+        for header in (b"", b"Retry-After: 5\r\n"):
+            calls = []
+
+            def origin(connection):
+                connection.sock = test_app.MemorySocket(
+                    b"HTTP/1.1 429 Too Many Requests\r\n" + header + b"Content-Length: 0\r\n\r\n"
+                )
+                calls.append(connection.sock)
+
+            with self.subTest(header=header), patch("app.ORIGIN_COOLDOWNS", app.OriginCooldowns()), \
+                 patch("app.ffmpeg_executable", return_value="ffmpeg"), \
+                 patch.object(app.OriginConnection, "connect", origin):
+                for index, subtitle in ((0, 1), (1, None)):
+                    request = {"format": 0, "subtitle": subtitle}
+                    with self.request(f"/api/prepare/{scan}/{index}", request) as response:
+                        ticket = json.load(response)["ticket"]
+                    error = self.wait_prepared(ticket)
+                    if header:
+                        delay = error.pop("retryAfter")
+                        self.assertIn(delay, range(1, 6))
+                        if index == 0:
+                            self.assertEqual(delay, 5)
+                    self.assertEqual(error, {"error": "upstream_status", "detail": 429, "sourceStage": "subtitle"})
+                self.assertEqual(len(calls), 1 if header else 2)
+                self.assertTrue(all(call.sent.getvalue().startswith(b"GET /nl.vtt HTTP/1.1\r\n") for call in calls))
+
+    def test_video_does_not_wait_or_retry_429_without_an_upstream_hint(self):
+        video = app.Media("https://example.test/movie.mp4", "video", suffix="mp4")
+        scan = self.server.scans.put([video])
+        calls = []
+
+        def origin(connection):
+            calls.append(connection.host)
+            connection.sock = test_app.MemorySocket(
+                b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n"
+            )
+
+        with patch.object(app.OriginConnection, "connect", origin):
+            with self.request(f"/api/prepare/{scan}/0", {"format": 0}) as response:
+                ticket = json.load(response)["ticket"]
+            self.assertEqual(self.wait_prepared(ticket), {
+                "error": "upstream_status", "detail": 429, "sourceStage": "video",
+            })
+        self.assertEqual(len(calls), 1)
 
     def test_only_one_probe_can_contact_a_source_when_its_cooldown_ends(self):
         limits = app.OriginCooldowns()
         host = "captions.example.test"
         with patch("app.time.monotonic", return_value=10):
-            self.assertEqual(limits.defer(host, None), app.DEFAULT_RETRY_AFTER)
+            limits.defer(host, 7)
             self.assertIsNone(limits.claim("video.example.test"))
             with self.assertRaises(app.AppError) as blocked:
                 limits.claim(host)
-            self.assertEqual(blocked.exception.retry_after, app.DEFAULT_RETRY_AFTER)
-        with patch("app.time.monotonic", return_value=10 + app.DEFAULT_RETRY_AFTER):
+            self.assertEqual(blocked.exception.retry_after, 7)
+        with patch("app.time.monotonic", return_value=17):
             probe = limits.claim(host)
             self.assertIsNotNone(probe)
             with self.assertRaises(app.AppError) as busy:
                 limits.claim(host)
-            self.assertEqual(busy.exception.retry_after, 1)
+            self.assertIsNone(busy.exception.retry_after)
             limits.release(host, probe)
             self.assertIsNone(limits.claim(host))
 

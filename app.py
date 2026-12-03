@@ -52,7 +52,6 @@ CONNECT_TIMEOUT = 6
 READ_TIMEOUT = 30
 MEDIA_TIME_LIMIT = 4 * 60 * 60
 MEDIA_CONNECTIONS = threading.BoundedSemaphore(12)
-DEFAULT_RETRY_AFTER = 12
 MAX_RATE_LIMIT_WAIT = 30
 # Two active collections can inspect four sources each. Abandoned blocking reads keep their slot.
 SOURCE_CONCURRENCY = 8
@@ -150,7 +149,8 @@ class OriginCooldowns:
             until, probe = self.entries[host]
             remaining = ceil(until - time.monotonic())
             if remaining > 0 or probe is not None:
-                raise AppError("upstream_status", 502, 429, max(1, remaining), origin_host=host, cooling_down=True)
+                raise AppError("upstream_status", 502, 429, remaining if remaining > 0 else None,
+                               origin_host=host, cooling_down=True)
             probe = object()
             self.entries[host] = (until, probe)
             return probe
@@ -159,12 +159,11 @@ class OriginCooldowns:
         now = time.monotonic()
         with self.lock:
             prior, _ = self.entries.get(host, (now, None))
-            until = max(prior, now + (DEFAULT_RETRY_AFTER if delay is None else delay))
+            until = max(prior, now + delay)
             self.entries[host] = (until, None)
             self.entries.move_to_end(host)
             if len(self.entries) > 256:
                 self.entries.popitem(last=False)
-            return ceil(until - now)
 
     def release(self, host, probe):
         if probe is not None:
@@ -298,8 +297,8 @@ def fetch(url, supplied_headers=()):
                 wait = None
                 if response.status in (429, 503):
                     wait = providers.retry_after_seconds(response.getheader("Retry-After"))
-                if response.status == 429:
-                    wait = ORIGIN_COOLDOWNS.defer(parts.hostname, wait)
+                if response.status == 429 and wait is not None:
+                    ORIGIN_COOLDOWNS.defer(parts.hostname, wait)
                 else:
                     ORIGIN_COOLDOWNS.release(parts.hostname, probe)
                 if response.status in (301, 302, 303, 307, 308):
@@ -512,7 +511,8 @@ class MediaReader:
                     error = AppError("source_timeout" if isinstance(error, TimeoutError) else "upstream_failed", 502)
                 if is_rate_limited(error):
                     error.source_stage = self.source_stage
-                    if not self.transfer or (self.rate_retries and not error.cooling_down):
+                    if (self.source_stage == "subtitle" or error.retry_after is None or not self.transfer
+                            or self.rate_retries and not error.cooling_down):
                         raise error
                     self.rate_retries += not error.cooling_down
                     self.transfer.wait_rate_limit(error, self.deadline, self.check_active)
@@ -706,6 +706,9 @@ class Media:
     extract_audio: bool = False
     origin_page: str = ""
     automatic: bool = False
+    translated: bool = False
+    target_language: str = ""
+    original_automatic: bool = False
     subtitle_urls: tuple = ()
     embedded_subtitle: "Media | None" = None
 
@@ -725,7 +728,9 @@ class Media:
         hls = len(self.tracks) == 1 and self.tracks[0].mode == "hls" and not self.extract_audio
         return {
             "format": "HLS" if hls else self.suffix.upper(),
-            **({"language": self.language, "automatic": self.automatic} if self.kind == "subtitle" else {}),
+            **({"language": self.language, "automatic": self.automatic, "translated": self.translated,
+                "targetLanguage": self.target_language, "originalAutomatic": self.original_automatic}
+               if self.kind == "subtitle" else {}),
             "width": self.width,
             "height": self.height,
             "merge": len(self.tracks) > 1,
@@ -1228,6 +1233,8 @@ def provider_media(data, source):
             bitrate=round(providers.number(data, "bitrate")), language=str(data.get("language") or "")[:40],
             codec=str(data.get("codec") or "")[:40], audio_channels=providers.dimension(data, "audio_channels"),
             drc=data.get("drc") is True, extract_audio=extract_audio, automatic=data.get("automatic") is True,
+            translated=data.get("translated") is True, target_language=str(data.get("target_language") or "")[:40],
+            original_automatic=data.get("original_automatic") is True,
         )
     except (AppError, KeyError, TypeError, AttributeError):
         return None
@@ -1433,7 +1440,11 @@ def collection_updates(urls, probe_client=None):
 
 def media_priority(item):
     if item.kind == "subtitle":
-        return 3 if item.automatic else 1
+        if not item.automatic and not item.translated:
+            return 1
+        if item.translated and item.target_language.lower().split("-", 1)[0] not in {"zh", "en"}:
+            return 4
+        return 3
     return 2 if item.purpose == "cover" else 0
 
 
@@ -1462,7 +1473,7 @@ def ranked_collection(completed):
     if len(best) <= MAX_ITEMS:
         ranked = sorted(best.values(), key=media_priority)
     else:
-        tiers = [{} for _ in range(4)]
+        tiers = [{} for _ in range(5)]
         for key, item in best.items():
             tiers[media_priority(item)].setdefault(owners[key], []).append(item)
         ranked = []
@@ -1596,8 +1607,7 @@ class Transfer:
 
     def wait_rate_limit(self, error, deadline, check_active):
         now = time.monotonic()
-        delay = error.retry_after if error.retry_after is not None else DEFAULT_RETRY_AFTER
-        until = now + delay
+        until = now + error.retry_after
         marker = object()
         with self.lock:
             if self.rate_cutoff is None:

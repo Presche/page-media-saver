@@ -12,8 +12,9 @@ function workspace(fetch) {
   const nodes = new Map();
   function node() {
     return {
-      dataset: {}, events: {}, classList: {toggle() {}, remove() {}, add() {}},
+      dataset: {}, events: {}, children: [], classList: {toggle() {}, remove() {}, add() {}},
       addEventListener(type, listener) { this.events[type] = listener; },
+      append(...children) { this.children.push(...children); },
       replaceChildren(...children) { this.children = children; },
       setAttribute() {}, removeAttribute() {}
     };
@@ -73,38 +74,48 @@ test("file preparation preserves upstream 429 and Retry-After even when the loca
   assert.match(target.textContent, /Saved.*file\.mp4/);
 });
 
-test("a caption cooldown identifies its source, preserves subtitle selection and sends no extra prepare request", async () => {
+test("a subtitle source can stop a preparation without triggering another request or inventing a wait", async () => {
   const calls = [];
-  let poll = 0;
   const {context, element} = workspace(async (url, options = {}) => {
     if (String(url).startsWith("/api/prepare/")) {
       calls.push(JSON.parse(options.body));
       return Response.json({ticket: "/api/prepared/q"});
     }
     if (options.method === "POST") return Response.json({released: true});
-    if (poll++ === 0) {
-      return Response.json({state: "working", stage: "rateLimited", retryAfter: 3, sourceStage: "subtitle"});
-    }
-    return Response.json({error: "upstream_status", detail: 429, retryAfter: 60, sourceStage: "subtitle"}, {status: 502});
+    return Response.json({error: "upstream_status", detail: 429, sourceStage: "subtitle"}, {status: 502});
   });
   const target = element("download-status");
-  const folder = element("folder-status");
-  const report = (key, progress) => {
-    context.progress = progress;
-    vm.runInContext(`status(element("download-status"), nativeProgress["${key}"], [progress]);`, context);
-    assert.match(target.textContent, /字幕请求.*3 秒后自动重试/);
-    context.status(folder, key, [1, 1, progress]);
-    assert.match(folder.textContent, /字幕请求.*3 秒后自动重试/);
-  };
+  const report = () => assert.fail("A terminal response should not show a countdown");
   await assert.rejects(context.prepareExport({url: "/api/file/s/1?format=2", subtitle: 7}, new AbortController().signal, report), issue => {
     assert.equal(issue.sourceStage, "subtitle");
     context.showError(target, issue);
-    assert.match(target.textContent, /字幕请求.*60 秒后重试.*不合并字幕/);
+    assert.match(target.textContent, /字幕请求.*不合并字幕/);
+    assert.doesNotMatch(target.textContent, /秒|自动重试/);
     element("language").events.click();
-    assert.match(target.textContent, /requests for subtitles.*60 seconds.*No embedded subtitles/);
+    assert.match(target.textContent, /requests for subtitles.*No embedded subtitles/);
+    assert.doesNotMatch(target.textContent, /seconds/);
     return true;
   });
   assert.deepEqual(calls, [{format: 2, subtitle: 7}]);
+});
+
+test("subtitle rejection offers deliberate alternatives at the original video quality", () => {
+  const {context, element} = workspace();
+  const row = element("download-row");
+  const requests = [];
+  context.queueBrowserDownloads = files => requests.push(...files.map(({url, index, subtitle}) => ({url, index, subtitle})));
+  context.addCaptionDownloadActions({row, subtitle: 3, index: 9, url: "/api/file/token/0?format=9",
+    originalSubtitle: {id: 8, language: "en-orig", automatic: true, originalAutomatic: true}},
+  {error: "upstream_status", detail: 429, sourceStage: "subtitle"});
+  assert.deepEqual(requests, []);
+  assert.match(row.children[1].textContent, /改用英语.*下载/);
+  assert.match(row.children[3].textContent, /仅下载视频和原声/);
+  row.children[1].events.click();
+  row.children[3].events.click();
+  assert.deepEqual(requests, [
+    {url: "/api/file/token/0?format=9", index: 9, subtitle: 8},
+    {url: "/api/file/token/0?format=9", index: 9, subtitle: undefined},
+  ]);
 });
 
 test("an HTML service failure keeps its HTTP status and is distinct from a source-site error", async () => {

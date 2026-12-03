@@ -62,6 +62,29 @@ class SubtitleTest(unittest.TestCase):
         self.assertEqual(items[1].display(1)["language"], "zh")
         self.assertEqual(items[1].display(1)["name"], "Talk - zh")
 
+    def test_youtube_original_and_common_languages_survive_optional_caption_limit(self):
+        page = "https://www.youtube.com/watch?v=AbCdEf_1234"
+        source = "https://www.youtube.com/api/timedtext?lang=en&kind=asr"
+        translations = {f"x-{i}": [{"ext": "vtt", "url": f"{source}&tlang=x-{i}"}] for i in range(110)}
+        info = {"automatic_captions": {**translations,
+            "en-orig": [{"ext": "vtt", "url": source}],
+            "zh-Hans": [{"ext": "vtt", "url": source + "&tlang=zh-Hans"}],
+            "nl": [{"ext": "vtt", "url": source + "&tlang=nl"}],
+        }}
+        captions = [app.provider_formats(raw, page) for raw in providers.subtitle_items(info, page)]
+        original, chinese = (caption.display(i) for i, caption in enumerate(captions[:2]))
+        self.assertEqual((len(captions), original["language"], chinese["targetLanguage"]), (100, "en-orig", "zh-Hans"))
+        self.assertTrue(original["originalAutomatic"])
+        self.assertFalse(original["translated"])
+        self.assertTrue(chinese["translated"])
+        self.assertFalse(chinese["originalAutomatic"])
+        report = {"count": len(captions), "issues": []}
+        # The global cap must prioritize common subtitles even if a source reports extras first.
+        source_items = [captions[2], *captions[:2]]
+        with patch("app.MAX_ITEMS", 2):
+            _, ranked, _ = app.ranked_collection({1: ("Talk", source_items, report)})
+        self.assertEqual({item.language for item in ranked[:2]}, {"en-orig", "zh-Hans"})
+
 
 class ExtractorIntegrationTest(unittest.TestCase):
     def test_video_items_surfaces_subtitle_only_provider_entry(self):

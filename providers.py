@@ -595,15 +595,23 @@ def subtitle_items(info, referer):
             rendition = min(supported, key=lambda r: r["ext"] != "vtt")
             headers = request_headers(info, referer)
             headers.update(request_headers(rendition, headers.get("Referer", referer)))
+            parts = urlsplit(rendition["url"])
+            is_youtube_caption = parts.hostname in YOUTUBE_HOSTS and parts.path == "/api/timedtext"
+            query = parse_qs(parts.query) if is_youtube_caption else {}
+            target = query.get("tlang", [""])[0]
+            automatic = key == "automatic_captions"
             found[language] = {
                 "url": rendition["url"], "kind": "subtitle", "suffix": rendition["ext"],
-                "language": language[:40], "automatic": key == "automatic_captions",
+                "language": language[:40], "automatic": automatic,
+                "translated": bool(target), "target_language": target[:40],
+                "original_automatic": automatic and not target and (is_youtube_caption or language.endswith("-orig")),
                 "label": f"{title} - {language[:40]}",
                 "headers": headers,
             }
-            if len(found) >= MAX_ITEMS:
-                return list(found.values())
-    return list(found.values())
+    return sorted(found.values(), key=lambda caption: (
+        caption["automatic"], caption["translated"],
+        caption["target_language"].lower().split("-", 1)[0] not in {"zh", "en"},
+    ))[:MAX_ITEMS]
 
 
 def video_items(url, state, *, generic=False, format_ids=()):

@@ -73,14 +73,49 @@ test("linked subtitles move into the existing video card; the explicit subtitle 
   run("renderGallery(true)");
   assert.equal(gallery.children[0], movieCard);
   assert.equal(picker.hidden, false);
-  assert.deepEqual(picker.lastElementChild.children.map(option => option.textContent), ["不合并字幕", "英语 · 原始自动字幕"]);
-  assert.equal(picker.lastElementChild.children[0].defaultSelected, true);
+  const [none, originals] = picker.lastElementChild.children;
+  assert.equal(none.textContent, "不合并字幕");
+  assert.equal(originals.label, "原始字幕");
+  assert.equal(originals.children[0].textContent, "英语 · 原始自动字幕");
+  assert.equal(none.defaultSelected, true);
   assert.equal(picker.lastElementChild.value, "");
   assert.equal(filters[0].textContent, "全部 2");
   assert.equal(filters[2].textContent, "字幕 2");
   assert.deepEqual(gallery.children.map(card => card.dataset.assetId), [1, 2]);
   filters[2].events.click();
   assert.deepEqual(gallery.children.map(card => card.dataset.assetId), [0, 2]);
+});
+
+test("the subtitle menu groups actual translations and prioritizes Chinese and English", () => {
+  const {context, run, element, movie} = setup();
+  context.tracks = [
+    {id: 3, language: "gaa", automatic: true, translated: true},
+    {id: 4, language: "dz", automatic: true, translated: true},
+    {id: 5, language: "fj", automatic: true, translated: true},
+    {id: 6, language: "zh-Hans-en-nP7-2PuUl7o", automatic: true, translated: true, targetLanguage: "zh-Hans"},
+    {id: 7, language: "en", automatic: true, translated: true},
+    {id: 8, language: "nl", automatic: true, translated: false},
+    {id: 9, language: "fr"},
+    {id: 10, language: "fi-en-nP7-2PuUl7o", automatic: true},
+  ].map(track => ({kind: "subtitle", name: "Film", ...track}));
+  // Emulate a browser whose language database returns raw codes for rare languages.
+  context.Intl = {DisplayNames: class { of(tag) { return tag; } }};
+  movie.subtitleIds = [0, ...context.tracks.map(track => track.id)];
+  run("results.items.push(...tracks); renderGallery()");
+  const picker = element("gallery").children[0].querySelector(".asset-subtitles");
+  const [none, originals, common, otherAutomatic, otherTranslated] = picker.lastElementChild.children;
+  assert.equal(none.defaultSelected, true);
+  assert.equal(picker.lastElementChild.value, "");
+  assert.equal(originals.label, "原始字幕");
+  assert.deepEqual(originals.children.map(option => option.value), ["0", "9"]);
+  assert.equal(common.label, "常用语言 · 自动翻译");
+  assert.deepEqual(common.children.map(option => option.value), ["6", "7"]);
+  assert.equal(otherAutomatic.label, "其他自动字幕");
+  assert.equal(otherAutomatic.children[0].textContent, "nl · 自动字幕");
+  assert.equal(otherTranslated.label, "其他语言 · 自动翻译");
+  assert.deepEqual(otherTranslated.children.map(option => option.textContent), [
+    "加族语 · 来源自动翻译", "宗卡语 · 来源自动翻译", "斐济语 · 来源自动翻译", "fi · 来源自动翻译",
+  ]);
 });
 
 test("download snapshots preserve subtitle ID zero and omit subtitles for unsupported formats", async () => {

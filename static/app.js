@@ -18,9 +18,11 @@ const strings = {
     sourceCheckFile: "打开来源页，查看是否提供可下载的公开文件。",
     sourceNewLink: "请从当前来源页复制最新的素材链接。",
     sourceWait: "请稍后再试。",
-    sourceRetryAfter: seconds => seconds === 0 ? "来源允许现在重试。" : `来源建议等待 ${seconds} 秒后重试。`,
+    sourceRetryAfter: seconds => `来源返回的重试间隔为 ${seconds} 秒。`,
     sourceRateLimit: media => media ? `来源限制了${media}请求（HTTP 429）。` : "来源暂时限制了请求（HTTP 429）。",
-    sourceCaptionFallback: "如果正在合并字幕，可在卡片上选「不合并字幕」，再下载视频。",
+    sourceCaptionFallback: "可改用原始字幕，或选择「不合并字幕」。",
+    downloadOriginalCaptions: name => `改用${name}下载`,
+    downloadWithoutCaptions: "仅下载视频和原声",
     sourceRateRetrying: ({retryAfter, sourceStage}) => t("sourceRateLimit", sourceStageLabel(sourceStage)) +
       (retryAfter > 0 ? `将在 ${retryAfter} 秒后自动重试。` : "正在等待自动重试。"),
     folderRateLimited: (index, count, progress) => t("sourceRateRetrying", progress),
@@ -38,6 +40,12 @@ const strings = {
     measuring: "正在读取缺少的原图尺寸…",
     automaticCaption: "自动字幕",
     originalAutomaticCaption: "原始自动字幕",
+    providedCaption: "来源提供",
+    translatedCaption: "来源自动翻译",
+    providedCaptionGroup: "原始字幕",
+    preferredTranslatedCaptionGroup: "常用语言 · 自动翻译",
+    otherAutomaticCaptionGroup: "其他自动字幕",
+    otherTranslatedCaptionGroup: "其他语言 · 自动翻译",
     attachSubtitle: "合并字幕",
     noEmbeddedSubtitle: "不合并字幕",
     subtitleEncoder: "合并字幕需要 FFmpeg",
@@ -240,9 +248,11 @@ const strings = {
     sourceCheckFile: "Open the source page and check for an available public download.",
     sourceNewLink: "Copy a current media link from the source page.",
     sourceWait: "Try again later.",
-    sourceRetryAfter: seconds => seconds === 0 ? "The source allows another attempt now." : `The source requests a wait of ${seconds} seconds before retrying.`,
+    sourceRetryAfter: seconds => `The source returned a retry interval of ${seconds} seconds.`,
     sourceRateLimit: media => media ? `The source rate-limited requests for ${media.toLowerCase()} (HTTP 429).` : "The source temporarily rate-limited requests (HTTP 429).",
-    sourceCaptionFallback: "If you are embedding subtitles, select No embedded subtitles on the card to download the video alone.",
+    sourceCaptionFallback: "You can select an original caption track or choose No embedded subtitles.",
+    downloadOriginalCaptions: name => `Download with ${name}`,
+    downloadWithoutCaptions: "Download video and audio only",
     sourceRateRetrying: ({retryAfter, sourceStage}) => t("sourceRateLimit", sourceStageLabel(sourceStage)) +
       (retryAfter > 0 ? ` Retrying automatically in ${retryAfter} seconds.` : " Waiting to retry automatically."),
     folderRateLimited: (index, count, progress) => t("sourceRateRetrying", progress),
@@ -260,6 +270,12 @@ const strings = {
     measuring: "Reading missing image dimensions…",
     automaticCaption: "Automatic captions",
     originalAutomaticCaption: "Original automatic captions",
+    providedCaption: "Provided by source",
+    translatedCaption: "Auto-translated by source",
+    providedCaptionGroup: "Original captions",
+    preferredTranslatedCaptionGroup: "Common languages · Auto-translated",
+    otherAutomaticCaptionGroup: "Other automatic captions",
+    otherTranslatedCaptionGroup: "Other languages · Auto-translated",
     attachSubtitle: "Embed subtitles",
     noEmbeddedSubtitle: "No embedded subtitles",
     subtitleEncoder: "Embedding subtitles requires FFmpeg",
@@ -497,9 +513,10 @@ function messageText(key, args, stage) {
   if (key === "upstream_status" && Number(args[0]) === 429) {
     const [, delay, sourceStage] = args;
     const prefix = stage ? t(stage) + " · " : "";
-    const wait = Number.isSafeInteger(delay) && delay >= 0 ? t("sourceRetryAfter", delay) : t("sourceWait");
-    return prefix + t("sourceRateLimit", sourceStageLabel(sourceStage)) + " " + wait +
-      (sourceStage === "subtitle" && stage !== "collectStage" ? " " + t("sourceCaptionFallback") : "");
+    const caption = sourceStage === "subtitle" && stage !== "collectStage";
+    const wait = Number.isSafeInteger(delay) && delay >= 0 ? t("sourceRetryAfter", delay) : caption ? "" : t("sourceWait");
+    return prefix + [t("sourceRateLimit", sourceStageLabel(sourceStage)), wait, caption && t("sourceCaptionFallback")]
+      .filter(Boolean).join(" ");
   }
   const reason = t(key, ...args);
   if (!stage) return reason;
@@ -643,16 +660,44 @@ function selectedSubtitle(item, index) {
       && itemFormats(item)[index]?.subtitleFormat && item.subtitleIds?.includes(id)) return id;
 }
 
-function captionOptionLabel(track) {
+const legacyTranslatedCaption = /^([a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2})?)-[a-z]{2,3}-(?:[A-Za-z0-9_-]{11})$/;
+const captionLanguageNames = {
+  dz: {zh: "宗卡语", en: "Dzongkha"},
+  fj: {zh: "斐济语", en: "Fijian"},
+  gaa: {zh: "加族语", en: "Ga"},
+};
+
+function captionLanguageTag(track) {
+  return track.targetLanguage || (track.language || "").replace(/-orig$/i, "").replace(legacyTranslatedCaption, "$1");
+}
+
+function captionType(track) {
   const raw = track.language || "";
-  const tag = raw.replace(/-orig$/i, "").replace(/^([a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2})?)-[a-z]{2,3}-.+$/, "$1");
+  if (track.translated === true || (track.translated == null && track.automatic && legacyTranslatedCaption.test(raw))) {
+    return "translatedCaption";
+  }
+  if (track.originalAutomatic === true || (track.automatic && /-orig$/i.test(raw))) return "originalAutomaticCaption";
+  return track.automatic ? "automaticCaption" : "providedCaption";
+}
+
+function captionOptionLabel(track) {
+  const tag = captionLanguageTag(track);
   let name = tag || track.name;
   if (tag && tag !== "und") {
     try { name = new Intl.DisplayNames([language], {type: "language"}).of(tag) || tag; }
     catch { /* Keep an unrecognized source language as supplied. */ }
+    if (name === tag) name = captionLanguageNames[tag.toLowerCase()]?.[language] || tag;
   }
-  return [name, track.automatic && t(/-orig$/i.test(raw) ? "originalAutomaticCaption" : "automaticCaption")]
-    .filter(Boolean).join(" · ");
+  return [name, t(captionType(track))].filter(Boolean).join(" · ");
+}
+
+function captionGroup(track) {
+  const type = captionType(track);
+  if (type === "translatedCaption") {
+    return /^(?:zh|en)(?:-|$)/i.test(captionLanguageTag(track))
+      ? "preferredTranslatedCaptionGroup" : "otherTranslatedCaptionGroup";
+  }
+  return type === "automaticCaption" ? "otherAutomaticCaptionGroup" : "providedCaptionGroup";
 }
 
 function updateSubtitlePicker(picker, item) {
@@ -675,11 +720,21 @@ function updateSubtitlePicker(picker, item) {
     none.textContent = t(optionKey);
     select.replaceChildren(none);
     if (!select.disabled) {
+      const groups = new Map();
       for (const track of tracks) {
+        const key = captionGroup(track);
+        if (!groups.has(key)) {
+          const group = document.createElement("optgroup");
+          group.label = t(key);
+          groups.set(key, group);
+        }
         const option = document.createElement("option");
         option.value = String(track.id);
         option.textContent = captionOptionLabel(track);
-        select.append(option);
+        groups.get(key).append(option);
+      }
+      for (const key of ["providedCaptionGroup", "preferredTranslatedCaptionGroup", "otherAutomaticCaptionGroup", "otherTranslatedCaptionGroup"]) {
+        if (groups.has(key)) select.append(groups.get(key));
       }
     }
   }
@@ -1265,7 +1320,8 @@ function mediaCard(item) {
   name.title = name.textContent;
   const host = document.createElement("p");
   host.className = "asset-host";
-  host.textContent = [item.kind === "audio" && t("audioTrack"), item.kind === "subtitle" && [item.language, item.format, item.automatic && t("automaticCaption")].filter(Boolean).join(" · "), item.platform || item.host].filter(Boolean).join(" · ");
+  host.textContent = [item.kind === "audio" && t("audioTrack"), item.kind === "subtitle" && captionOptionLabel(item),
+    item.kind === "subtitle" && item.format, item.platform || item.host].filter(Boolean).join(" · ");
   host.title = item.host;
   const footer = document.createElement("div");
   footer.className = "asset-footer";
@@ -1643,9 +1699,16 @@ function exportSettings() {
 function snapshotExports(files) {
   const rules = exportSettings();
   const format = typeof selectedImageFormat === "function" ? selectedImageFormat() : "original";
-  return files.map((file, index) => ({ ...file, rules, ordinal: index + 1,
-    subtitle: selectedSubtitle(file.item, file.index),
-    imageFormat: file.item.kind === "image" ? format : "original" }));
+  return files.map((file, index) => {
+    const subtitle = selectedSubtitle(file.item, file.index);
+    const tracks = Number.isInteger(subtitle) ? results.items.filter(track => track.kind === "subtitle"
+      && file.item.subtitleIds.includes(track.id)) : [];
+    const chosen = tracks.find(track => track.id === subtitle);
+    const originalSubtitle = chosen?.translated && (tracks.find(track => track.originalAutomatic && !track.translated)
+      || tracks.find(track => !track.automatic && !track.translated));
+    return { ...file, rules, ordinal: index + 1, subtitle, originalSubtitle,
+      imageFormat: file.item.kind === "image" ? format : "original" };
+  });
 }
 
 function exportPath(file, original) {
@@ -1718,6 +1781,26 @@ function clearBrowserExports() {
   browserExportLeases.clear();
 }
 
+function addCaptionDownloadActions(job, error) {
+  if (error?.error !== "upstream_status" || error.detail !== 429 || error.sourceStage !== "subtitle"
+      || !Number.isInteger(job.subtitle)) return;
+  const addAction = (label, subtitle) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "quiet";
+    button.textContent = label;
+    button.addEventListener("click", () => {
+      button.disabled = true;
+      queueBrowserDownloads([{ ...job, subtitle }]);
+    }, { once: true });
+    job.row.append(" ", button);
+  };
+  if (job.originalSubtitle && job.originalSubtitle.id !== job.subtitle) {
+    addAction(t("downloadOriginalCaptions", captionOptionLabel(job.originalSubtitle)), job.originalSubtitle.id);
+  }
+  addAction(t("downloadWithoutCaptions"), undefined);
+}
+
 async function saveBrowserFile(job) {
   try {
     const prepared = await prepareExport(job, job.controller.signal, (stage, progress) => {
@@ -1747,7 +1830,10 @@ async function saveBrowserFile(job) {
     status(job.message, "nativeReady");
     link.click();
   } catch (error) {
-    if (!job.controller.signal.aborted) showError(job.message, error, "saveStage");
+    if (!job.controller.signal.aborted) {
+      showError(job.message, error, "saveStage");
+      addCaptionDownloadActions(job, error);
+    }
   } finally {
     browserFiles.delete(job.key);
     activeBrowserFiles--;
@@ -1767,13 +1853,17 @@ function startBrowserDownloads(files) {
     status(archiveStatus, "server_outdated", [], true);
     return;
   }
+  queueBrowserDownloads(snapshotExports(files));
+}
+
+function queueBrowserDownloads(files) {
   const list = element("browser-downloads");
   list.hidden = false;
   if (!browserFiles.size) {
     clearBrowserExports();
     list.replaceChildren();
   }
-  for (const file of snapshotExports(files)) {
+  for (const file of files) {
     const { url } = file;
     const key = `${url}#${file.subtitle ?? ""}`;
     if (browserFiles.has(key)) continue;
