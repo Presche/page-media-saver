@@ -1,8 +1,8 @@
 # Page Media Saver · 原画质媒体下载器
 
-## v0.7 快速开始
+## v0.7.1 快速开始
 
-Windows 装好 Python 3.10 或更新版本后，双击 `Start-Windows.cmd`。启动器检查组件，有缺项时会在项目的 `.venv` 里安装，然后打开工作台。保持启动窗口开启。默认端口为 8766，若该端口正由其他服务或旧版本使用，会选可用端口。再次双击会打开同目录、同版本、同配置的运行实例。
+Windows 装好 Python 3.10 或更新版本后，双击 `Start-Windows.cmd`。启动器检查组件，有缺项时会在项目的 `.venv` 里安装，然后打开工作台。保持启动窗口开启。首次启动优先使用 8766。之后优先沿用上次的端口，遇到占用时自动另选端口。再次双击会打开同目录、同版本、同配置的运行实例。
 
 - **手机扫码**　电脑和手机连同一个 Wi-Fi，在工作台展开「手机连接与状态」，用手机相机扫二维码。有多个地址时可切换，或复制地址手动打开。站点解析和 FFmpeg 处理由电脑完成，手机可浏览并保存文件。
 - **查看服务状态**　「手机连接与状态」会显示实际连接方式、代理端口连通性、解析组件、FFmpeg、YouTube JavaScript 运行时和本机字幕语言包。调整电脑的网络后可点「重新检查」更新地址。
@@ -119,7 +119,7 @@ python3 app.py --public-origin https://media.example.com
 
 ## English
 
-On Windows, install Python 3.10 or later and open `Start-Windows.cmd`. The launcher checks dependencies, installs missing components in the project's `.venv`, and opens the workspace. It reuses a matching workspace or selects an available port when 8766 is occupied. Expand **Phone & service status** to scan the same-Wi-Fi QR code or check the network route, FFmpeg, and local subtitle packs. Run `python app.py --doctor --proxy auto` for command-line diagnostics.
+On Windows, install Python 3.10 or later and open `Start-Windows.cmd`. The launcher checks dependencies, installs missing components in the project's `.venv`, and opens the workspace. It reuses a matching workspace and tries the last port first after a restart. Expand **Phone & service status** to scan the same-Wi-Fi QR code or check the network route, FFmpeg, and local subtitle packs. Run `python app.py --doctor --proxy auto` for command-line diagnostics.
 
 Search results appear as each site finishes. You can download the first file while other sites are still loading. Stop waiting to keep the results already shown. The home page lists measured outcomes by platform and media type. Its sample buttons add a short video or original image to the link box for a local check. For a diagnostic with timings, run `python check_download.py URL --kind video` while the service is running. It downloads a temporary file, validates its full contents with FFmpeg, and removes the test file. In a video’s clip editor, open **Find a clip by its captions**, select a matching track or import a local UTF-8 SRT/VTT, and click a cue to set the clip range. Save the selection as a separate VTT with timestamps relative to the clip.
 

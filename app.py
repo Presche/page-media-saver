@@ -39,7 +39,7 @@ from public_network import (AddressBlocked, PROXY_ENV, ProxyError, configured_pr
                             is_public_ip, parse_proxy, recover_fake_ip_proxy)
 
 
-APP_VERSION = "0.7"
+APP_VERSION = "0.7.1"
 MIB = 1024 * 1024
 LOCAL_CAPTION_LIMIT = 2 * MIB
 JSON_BODY_LIMIT = 96 * 1024
@@ -3876,13 +3876,15 @@ def main():
     launcher = args.open and args.port and not public_origin
     if launcher:
         # Keep an existing compatible workspace and its downloads when opened again.
-        existing = existing_workspace(workspace_ports(args.port), workspace_identity(args.lan, public_origin, proxy))
+        remembered_ports = workspace_ports(args.port)
+        existing = existing_workspace(remembered_ports, workspace_identity(args.lan, public_origin, proxy))
         if existing is not None:
             remember_workspace_port(args.port, existing)
             print(f"Using the running workspace: http://127.0.0.1:{existing}/", flush=True)
             open_workspace(existing)
             return
-        ports = (*range(args.port, min(65536, args.port + 4)), 0)
+        # Prefer the same port after the service stops so existing phone links work again.
+        ports = (*remembered_ports, 0)
     server = bind_workspace(address, ports, args.lan, public_origin, password)
     if server is None:
         parser.exit(1, f"Port {args.port} is unavailable. Stop the previous server with Ctrl+C "

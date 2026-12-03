@@ -28,6 +28,18 @@ class StartupTests(unittest.TestCase):
             app.LAUNCH_PORT.write_text("invalid file")
             self.assertEqual(app.workspace_ports(8766), (8766, 8767, 8768, 8769))
 
+    def test_launcher_prefers_the_remembered_port_on_a_cold_start(self):
+        arguments = ["app.py", "--open", "--lan", "--port", "8766", "--proxy", "direct"]
+        with TemporaryDirectory() as folder, patch("app.LAUNCH_PORT", Path(folder) / "workspace-port"), \
+             patch.object(sys, "argv", arguments), patch.dict(os.environ, clear=True), \
+             patch("app.existing_workspace", return_value=None) as existing, \
+             patch("app.bind_workspace", return_value=None) as bind, \
+             contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            app.remember_workspace_port(8766, 8767)
+            app.main()
+        self.assertEqual(existing.call_args.args[0], (8767, 8766, 8768, 8769))
+        self.assertEqual(bind.call_args.args[1], (8767, 8766, 8768, 8769, 0))
+
     def test_missing_dependencies_are_installed_in_the_project_environment(self):
         with TemporaryDirectory() as folder, patch("launch_windows.ROOT", Path(folder)):
             executable = Path(folder) / ".venv" / "Scripts/python.exe"
