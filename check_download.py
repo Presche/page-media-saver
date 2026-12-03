@@ -15,6 +15,7 @@ KINDS = {"video": "视频", "audio": "音频", "image": "图片"}
 REASONS = {
     "source_timeout": "连接来源网站超时", "proxy_failed": "服务的代理连接失败",
     "proxy_dns_failed": "通过代理解析域名失败", "dns_failed": "无法解析来源域名",
+    "reserved_dns_address": "DNS 返回了 Fake-IP，请启动本机 HTTP 代理后用自动模式重启下载器",
     "source_no_formats": "来源没有返回可用档位", "no_media": "未找到素材",
     "ffmpeg_required": "服务需要 FFmpeg", "unsupported_media": "来源未返回所选类型的文件",
     "too_large": "文件超过下载器的大小限制", "empty_media": "来源文件为空",

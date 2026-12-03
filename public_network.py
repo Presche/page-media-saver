@@ -181,7 +181,7 @@ def parse_proxy(value):
         value = system_proxies.get("https") or system_proxies.get("http") or ""
         if not value:
             raise ValueError("The system does not have an HTTP proxy configured")
-    if not value:
+    if not value or value == "direct":
         return None
     parts = urlsplit(value if "://" in value else "http://" + value)
     if (parts.scheme != "http" or parts.hostname not in ("127.0.0.1", "localhost")
@@ -189,6 +189,58 @@ def parse_proxy(value):
             or parts.path not in ("", "/") or parts.query or parts.fragment):
         raise ValueError("Use an HTTP proxy at http://127.0.0.1:PORT")
     return LocalProxy(parts.port)
+
+
+def saved_windows_proxies():
+    if os.name != "nt":
+        return ()
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as key:
+            saved, _ = winreg.QueryValueEx(key, "ProxyServer")
+    except OSError:
+        return ()
+    if not isinstance(saved, str):
+        return ()
+    options = {}
+    for setting in saved.split(";"):
+        scheme, separator, address = setting.partition("=")
+        if separator:
+            options[scheme.strip().lower()] = address.strip()
+        elif setting.strip():
+            options["default"] = setting.strip()
+    candidates = []
+    for name in ("https", "http", "default"):
+        try:
+            proxy = parse_proxy(options.get(name, ""))
+        except ValueError:
+            continue
+        if proxy and proxy not in candidates:
+            candidates.append(proxy)
+    return tuple(candidates)
+
+
+def recover_fake_ip_proxy():
+    # A tunnel client can leave ProxyEnable off while still providing DNS and a local HTTP port.
+    candidates = saved_windows_proxies()
+    if not candidates:
+        return None
+    try:
+        records = socket.getaddrinfo(DNS_HOST, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return None
+    if not any(AddressBlocked(entry[4][0]).code == "reserved_dns_address" for entry in records):
+        return None
+    for proxy in candidates:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as transport:
+                transport.settimeout(2)
+                proxy.tunnel(transport, (DNS_ADDRESS, 443))
+            return proxy
+        except OSError:
+            continue
+    return None
 
 
 def configured_proxy():

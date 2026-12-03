@@ -5,12 +5,14 @@ import io
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
 import app
+import public_network as network
 
 
 class StartupTests(unittest.TestCase):
@@ -26,17 +28,71 @@ class StartupTests(unittest.TestCase):
         with patch("app.socket.socket", side_effect=OSError), patch("app.socket.getaddrinfo", side_effect=OSError):
             self.assertEqual(app.lan_ipv4_addresses(), [])
 
-    def test_auto_proxy_falls_back_strict_system_does_not(self):
-        with patch("app.parse_proxy", side_effect=ValueError):
-            self.assertIsNone(app.startup_proxy("auto"))
-            with self.assertRaises(ValueError):
-                app.startup_proxy("system")
-        with patch("app.parse_proxy", return_value="system proxy") as parse:
-            self.assertEqual(app.startup_proxy("auto"), "system proxy")
-        parse.assert_called_once_with("system")
+    def test_only_auto_mode_recovers_a_saved_proxy(self):
+        local = network.LocalProxy(7689)
+        with patch("app.recover_fake_ip_proxy", return_value=local) as recover:
+            with patch("app.parse_proxy", side_effect=ValueError):
+                self.assertEqual(app.startup_proxy("auto"), local)
+                with self.assertRaises(ValueError):
+                    app.startup_proxy("system")
+            recover.assert_called_once_with()
+            recover.reset_mock()
+            with patch("app.parse_proxy", return_value=local):
+                self.assertEqual(app.startup_proxy("auto"), local)
+                self.assertEqual(app.startup_proxy("system"), local)
+            self.assertIsNone(app.startup_proxy("direct"))
+            recover.assert_not_called()
+
+    def test_saved_windows_http_candidates(self):
+        registry = MagicMock()
+        def read_value(_key, name):
+            if name == "ProxyServer":
+                return registry_value, 1
+            if name == "ProxyEnable":
+                return 0, 4
+            raise FileNotFoundError(name)
+
+        registry.QueryValueEx.side_effect = read_value
+        samples = [
+            ("127.0.0.1:7689", [7689]),
+            ("http=127.0.0.1:7689;https=localhost:7780;socks=127.0.0.1:7781", [7780, 7689]),
+            ("https=127.0.0.1:7780;http=localhost:7780", [7780]),
+            ("http=10.0.0.1:7689;socks=127.0.0.1:1080", []),
+        ]
+        with patch.dict(sys.modules, {"winreg": registry}), patch.object(network.os, "name", "nt"):
+            for registry_value, ports in samples:
+                with self.subTest(value=registry_value):
+                    self.assertEqual(network.saved_windows_proxies(), tuple(network.LocalProxy(p) for p in ports))
+
+    def test_fake_ip_recovery_probes_saved_candidates_with_connect(self):
+        candidates = (network.LocalProxy(7689), network.LocalProxy(7780))
+        answers = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.19.22.3", 443))]
+        with patch.object(network, "saved_windows_proxies", return_value=candidates), \
+             patch.object(socket, "getaddrinfo", return_value=answers) as lookup, patch.object(socket, "socket"), \
+             patch.object(network.LocalProxy, "tunnel", autospec=True, side_effect=[ConnectionRefusedError(), None]) as tunnel:
+            self.assertEqual(network.recover_fake_ip_proxy(), candidates[1])
+        self.assertEqual(lookup.call_args.args[0], network.DNS_HOST)
+        self.assertEqual([entry.args[0] for entry in tunnel.call_args_list], list(candidates))
+        self.assertTrue(all(entry.args[2] == (network.DNS_ADDRESS, 443) for entry in tunnel.call_args_list))
+
+    def test_fake_ip_recovery_declines_unrelated_dns_or_rejected_proxy(self):
+        proxy = network.LocalProxy(7689)
+        with patch.object(network, "saved_windows_proxies", return_value=(proxy,)):
+            for ip in ("9.9.9.9", "192.168.1.1", "127.0.0.1", None):
+                answers = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443))] if ip else []
+                with self.subTest(ip=ip), patch.object(socket, "getaddrinfo", return_value=answers,
+                        side_effect=socket.gaierror() if ip is None else None), patch.object(socket, "socket") as dial:
+                    self.assertIsNone(network.recover_fake_ip_proxy())
+                    dial.assert_not_called()
+
+            fake = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.18.0.5", 443))]
+            for failure in [ConnectionRefusedError(), network.ProxyError("proxy_failed")]:
+                with self.subTest(failure=failure), patch.object(socket, "getaddrinfo", return_value=fake), \
+                     patch.object(socket, "socket"), patch.object(network.LocalProxy, "tunnel", side_effect=failure):
+                    self.assertIsNone(network.recover_fake_ip_proxy())
 
     def test_doctor_does_not_bind_port_and_reports_missing_dependencies(self):
-        with patch.object(sys, "argv", ["app.py", "--doctor"]), patch.dict(os.environ, clear=True), \
+        with patch.object(sys, "argv", ["app.py", "--doctor", "--proxy", "direct"]), patch.dict(os.environ, clear=True), \
              patch("app.extractor_versions", return_value={"yt-dlp": None, "gallery-dl": "1.32"}), \
              patch("app.MediaServer") as server, contextlib.redirect_stdout(io.StringIO()) as output, \
              self.assertRaises(SystemExit) as exit:

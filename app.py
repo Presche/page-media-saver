@@ -33,7 +33,8 @@ from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlencode, urljoin
 import zipfile
 
 import providers
-from public_network import AddressBlocked, PROXY_ENV, ProxyError, configured_proxy, is_public_ip, parse_proxy
+from public_network import (AddressBlocked, PROXY_ENV, ProxyError, configured_proxy,
+                            is_public_ip, parse_proxy, recover_fake_ip_proxy)
 
 
 APP_VERSION = "0.5"
@@ -2672,7 +2673,7 @@ def startup_proxy(value):
     try:
         return parse_proxy("system")
     except ValueError:
-        return None
+        return recover_fake_ip_proxy()
 
 
 def extractor_versions():
@@ -2762,7 +2763,7 @@ def main():
     parser.add_argument("--lan", action="store_true", help="Allow other devices on the local network")
     parser.add_argument("--public-origin", default="", help="HTTPS origin of a forwarding reverse proxy")
     parser.add_argument("--proxy", default=os.environ.get(PROXY_ENV, ""),
-                        help="Outbound proxy: auto, system, or http://127.0.0.1:PORT")
+                        help="Outbound proxy: auto, system, direct, or http://127.0.0.1:PORT")
     parser.add_argument("--doctor", action="store_true", help="Check local dependencies and exit")
     parser.add_argument("--open", action="store_true", help="Open the workspace in the default browser after startup")
     args = parser.parse_args()
@@ -2780,7 +2781,7 @@ def main():
         parser.error("--proxy requires a configured loopback HTTP proxy. Use --proxy auto for direct fallback "
                      "or supply http://127.0.0.1:PORT.")
     if args.doctor:
-        mode = args.proxy if args.proxy in ("auto", "system") else "explicit" if args.proxy else "direct"
+        mode = args.proxy if args.proxy in ("auto", "system", "direct") else "explicit" if args.proxy else "direct"
         parser.exit(0 if print_diagnostics(proxy, mode) else 1)
     if proxy:
         os.environ[PROXY_ENV] = proxy.url
