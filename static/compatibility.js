@@ -30,6 +30,7 @@
     ["Internet Archive", "audio", "v0.5", "verified", "同一公开朗读作品的 64 kb/s 和 128 kb/s MP3 均完整解码。", "Both the 64 kb/s and 128 kb/s MP3s for a public recording decoded in full."],
     ["GitHub Octodex", "image", "v0.5", "unavailable", "读取插画页面时代理连接失败。", "The proxy connection failed while reading the illustration page."],
     ["YouTube", "video", "v0.5", "verified", "短片完成下载、音视频合并及解码，另有样本未返回可用画质。", "One short video downloaded, merged and decoded. Another sample did not return usable formats."],
+    ["YouTube", "subtitle", "v0.5", "verified", "两条视频各下载了英语、简体中文、荷兰语三个 360p MP4。翻译字幕请求返回 HTTP 429 时使用本机翻译。六个文件均完整解码，读回字幕确认了语种及 414、79 个有文字的时间段。", "Two videos each downloaded as 360p MP4 with English, Simplified Chinese and Dutch captions. HTTP 429 on the translated tracks triggered local translation. All six files decoded in full. Reading back the subtitles verified the languages and all 414 and 79 timed text cues respectively."],
     ["Wikimedia Commons", "video", "v0.5", "prepared", "原视频文件请求返回 HTTP 429。", "The original video file request returned HTTP 429."],
     ["X", "video", "v0.5", "unavailable", "另一条旧帖子可以读取。请求其视频卡片时，amp.twimg.com 返回 HTTP 500，未取得媒体地址。", "Another post loaded, but its legacy video card on amp.twimg.com returned HTTP 500 before a media URL was available."],
     ["Bilibili", "video", "v0.5", "unavailable", "测试视频在查找时返回 HTTP 412。", "The tested video returned HTTP 412 during discovery."],

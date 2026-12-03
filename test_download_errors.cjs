@@ -45,6 +45,17 @@ function localSubtitleFile(name, text) {
   return {name, size: bytes.byteLength, arrayBuffer: async () => bytes.buffer};
 }
 
+test("a blocked original and a successfully translated file have distinct bilingual statuses", () => {
+  const {context} = workspace();
+  const originalBlocked = () => context.messageText("upstream_status", [429, 17, "originalSubtitle"], "prepareStage");
+  assert.match(originalBlocked(), /英语原字幕.*429.*17 秒/);
+  assert.doesNotMatch(originalBlocked(), /改用原始字幕/);
+  assert.match(context.messageText("nativeReadyTranslated", ["nl"]), /荷兰语.*本机翻译/);
+  vm.runInContext('language = "en"', context);
+  assert.match(originalBlocked(), /original English captions.*429.*17 seconds/);
+  assert.match(context.messageText("nativeReadyTranslated", ["zh-Hans"]), /Chinese \(Simplified\).*translated/i);
+});
+
 test("source scan errors identify the stage, deduplicate the same HTTP result and translate", () => {
   const {context, element} = workspace();
   vm.runInContext(`reports = [{index:1, host:"example.test", count:0, issues:[

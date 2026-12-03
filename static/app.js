@@ -24,6 +24,8 @@ const strings = {
     downloadOriginalCaptions: name => `改用${name}原始字幕下载`,
     downloadWithoutCaptions: "仅下载视频和原声",
     downloadWithLocalCaptions: "导入本机字幕（SRT / VTT）",
+    captionTranslationFailed: "从英语原字幕生成所选语言时失败。可导入自己的字幕，或选择原始字幕。",
+    originalCaptionLimited: "来源也限制了英语原字幕（HTTP 429），这次未能生成所选语言的字幕。",
     captionInvalid: "请选择含有效时间轴的 UTF-8 SRT 或 VTT 字幕。",
     captionTooLarge: "字幕超过 2 MiB 或条数限制。",
     sourceRateRetrying: ({retryAfter, sourceStage}) => t("sourceRateLimit", sourceStageLabel(sourceStage)) +
@@ -48,6 +50,7 @@ const strings = {
     subtitleFormatUnavailable: "当前格式无法合并字幕",
     subtitle_merge_failed: "无法合并所选字幕。可换一条字幕，或选择不合并字幕。",
     embeddingSubtitles: "正在合并字幕…",
+    translatingSubtitles: "正在本机翻译字幕…",
     groupedTruncated: (media, subtitles) => `已列出 ${media} 个素材和 ${subtitles} 条可选视频字幕，部分结果未列出。`,
 
     clipAction: "截取片段",
@@ -161,6 +164,7 @@ const strings = {
     nativeMerging: "正在合并视频和音轨",
     nativeTranscoding: "正在转换画质",
     nativeReady: "文件已就绪，已请求浏览器下载。",
+    nativeReadyTranslated: tag => `${captionOptionLabel({targetLanguage: tag})}字幕已在本机翻译，已请求浏览器下载。`,
     saveAgain: "重新下载",
     download_expired: "下载已过期，请再次点击素材卡上的下载。",
     download_busy: "下载队列已满，请稍后重试。",
@@ -250,6 +254,8 @@ const strings = {
     downloadOriginalCaptions: name => `Download with original ${name} captions`,
     downloadWithoutCaptions: "Download video and audio only",
     downloadWithLocalCaptions: "Use a local subtitle file (SRT / VTT)",
+    captionTranslationFailed: "Could not translate the original English captions. You can import subtitles or choose the original track.",
+    originalCaptionLimited: "The source also rate-limited the original English captions (HTTP 429). The selected translation could not be generated.",
     captionInvalid: "Choose a UTF-8 SRT or VTT subtitle file with valid timings.",
     captionTooLarge: "The subtitle file exceeds 2 MiB or the cue limit.",
     sourceRateRetrying: ({retryAfter, sourceStage}) => t("sourceRateLimit", sourceStageLabel(sourceStage)) +
@@ -274,6 +280,7 @@ const strings = {
     subtitleFormatUnavailable: "This format cannot embed subtitles",
     subtitle_merge_failed: "Could not embed the chosen subtitle. Choose another track or download without subtitles.",
     embeddingSubtitles: "Embedding subtitles…",
+    translatingSubtitles: "Translating subtitles on the host computer…",
     groupedTruncated: (media, subtitles) => `${media} media items and ${subtitles} optional video subtitles are listed. Some results were omitted.`,
 
     clipAction: "Clip",
@@ -387,6 +394,7 @@ const strings = {
     nativeMerging: "Combining video and audio",
     nativeTranscoding: "Converting quality",
     nativeReady: "File ready. Download requested from your browser.",
+    nativeReadyTranslated: tag => `${captionOptionLabel({targetLanguage: tag})} subtitles translated on this computer. Browser download requested.`,
     saveAgain: "Download again",
     download_expired: "This download has expired. Click the download button on the item again.",
     download_busy: "The download queue is full. Try again shortly.",
@@ -505,6 +513,10 @@ function messageText(key, args, stage) {
   if (key === "upstream_status" && Number(args[0]) === 429) {
     const [, delay, sourceStage] = args;
     const prefix = stage ? t(stage) + " · " : "";
+    if (sourceStage === "originalSubtitle") {
+      return prefix + t("originalCaptionLimited") +
+        (Number.isSafeInteger(delay) && delay >= 0 ? " " + t("sourceRetryAfter", delay) : "");
+    }
     const caption = sourceStage === "subtitle" && stage !== "collectStage";
     const wait = Number.isSafeInteger(delay) && delay >= 0 ? t("sourceRetryAfter", delay) : caption ? "" : t("sourceWait");
     return prefix + [t("sourceRateLimit", sourceStageLabel(sourceStage)), wait, caption && t("sourceCaptionFallback")]
@@ -1628,6 +1640,7 @@ downloadButton.addEventListener("click", () => {
 
 const nativeProgress = {
   embeddingSubtitles: "embeddingSubtitles",
+  translatingSubtitles: "translatingSubtitles",
   folderRateLimited: "sourceRateRetrying",
   folderExtractingAudio: "nativeExtractingAudio",
   restartingSource: "restartingSource",
@@ -1812,8 +1825,9 @@ function addLocalCaptionAction(job) {
 }
 
 function addCaptionDownloadActions(job, error) {
-  if (error?.error !== "upstream_status" || error.detail !== 429 || error.sourceStage !== "subtitle"
-      || !Number.isInteger(job.subtitle)) return;
+  const rateLimited = error?.error === "upstream_status" && error.detail === 429
+    && ["subtitle", "originalSubtitle"].includes(error.sourceStage);
+  if ((!rateLimited && error?.error !== "captionTranslationFailed") || !Number.isInteger(job.subtitle)) return;
   const addAction = (label, subtitle) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -1825,7 +1839,7 @@ function addCaptionDownloadActions(job, error) {
     }, { once: true });
     job.row.append(" ", button);
   };
-  if (job.originalSubtitle && job.originalSubtitle.id !== job.subtitle) {
+  if (error.sourceStage !== "originalSubtitle" && job.originalSubtitle && job.originalSubtitle.id !== job.subtitle) {
     addAction(t("downloadOriginalCaptions", captionOptionLabel(job.originalSubtitle)), job.originalSubtitle.id);
   }
   addAction(t("downloadWithoutCaptions"), undefined);
@@ -1858,7 +1872,8 @@ async function saveBrowserFile(job) {
       }
     });
     job.row.append(" ", link);
-    status(job.message, "nativeReady");
+    if (prepared.captionTranslation) status(job.message, "nativeReadyTranslated", [prepared.captionTranslation]);
+    else status(job.message, "nativeReady");
     link.click();
   } catch (error) {
     if (!job.controller.signal.aborted) {
@@ -1966,6 +1981,7 @@ function sizeLabel(bytes) {
 
 const folderStages = {
   embeddingSubtitles: "embeddingSubtitles",
+  translatingSubtitles: "translatingSubtitles",
   rateLimited: "folderRateLimited",
   extractingAudio: "folderExtractingAudio",
   restarting: "restartingSource",

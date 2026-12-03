@@ -828,7 +828,7 @@ class AppTest(unittest.TestCase):
             Path(command[-1]).write_bytes(b"webm-fixture")
 
         key = self.server.scans.put([item])
-        with patch("app.ffmpeg_executable", return_value="ffmpeg"), patch("app.run_ffmpeg", mux), patch(
+        with patch("app.ffmpeg_executable", return_value="ffmpeg"), patch("app.run_media_process", mux), patch(
             "app.download_tracks", local_tracks
         ), self.request(f"/api/file/{key}/0?format=1") as response:
             self.assertEqual(response.headers.get_filename(), "Example.webm")

@@ -30,7 +30,16 @@ Windows 首次使用，在解压后的 `page-media-saver` 目录运行 `python -
 
 点击视频卡片的「下载」后，页面会准备所选画质。文件就绪后，浏览器会用视频标题和扩展名保存它。同一次查找中，「下载」和「保存到文件夹」共享同一画质的准备进度，也会复用仍在临时缓存中的成品。只取消其中一项时，另一项会继续。来源中断或合并失败时，页面会显示对应文件的原因。
 
-字幕收到 HTTP 429 时会立即结束这次准备。等待时间只在来源提供 `Retry-After` 时显示。「下载」任务的失败提示可改用原始字幕（若有）、导入自己的 UTF-8 SRT 或 WebVTT，或仅下载视频与原声。这些操作沿用该任务的画质。导入文件最多 2 MiB，只发送给运行下载器的电脑。视频和音频请求仍可按来源明确给出的短间隔重试。
+选择简体中文或荷兰语时，下载器先请求 YouTube 提供的翻译字幕。若来源返回 HTTP 429，已安装语言包的下载器会读取同一视频对应的英语原字幕，在运行服务的电脑上翻译，再按原时间轴合并。播放器字幕轨会标明本机机器翻译。单独保存字幕、保存到文件夹和 ZIP 也可以复用这份译文。手机连接到这台电脑即可使用。
+
+新电脑可在项目目录安装本机字幕翻译。两份语言包共约 136 MiB，下载后按 SHA-256 校验。模型来自 Argos Open Tech，保留包内 OPUS-MT 的作者与许可说明。
+
+```console
+python -m pip install -r requirements-captions.txt
+python caption_translation.py install
+```
+
+原字幕也受限、语言包缺失或选择其他翻译语言时，来源仍可能返回 429。「下载」任务可以导入自己的 UTF-8 SRT 或 WebVTT，或选择可用的原始字幕。等待时间只在来源提供 `Retry-After` 时显示。
 
 部分视频在同一分辨率下既提供 HLS 分片，也提供可直接读取的视频轨。画质菜单会列出匹配的直连视频轨及最终文件格式。需要另取音轨时，程序会自动用 FFmpeg 合并。
 
@@ -73,6 +82,8 @@ docker build -t page-media-saver .
 docker run --rm -p 127.0.0.1:8765:8765 page-media-saver
 ```
 
+要在镜像内预装两份字幕翻译语言包，构建时加 `--build-arg LOCAL_CAPTIONS=1`。
+
 ## 使用系统代理
 
 如果浏览器依靠本机 HTTP 代理上网，关闭当前的下载器进程，再在原来的项目目录运行。
@@ -107,6 +118,8 @@ On Windows, install the requirements once and open `Start-Windows.cmd`. The laun
 Search results appear as each site finishes. You can download the first file while other sites are still loading. Stop waiting to keep the results already shown. The home page lists measured outcomes by platform and media type. Its sample buttons add a short video or original image to the link box for a local check. For a diagnostic with timings, run `python check_download.py URL --kind video` while the service is running. It downloads a temporary file, validates its full contents with FFmpeg, and removes the test file. In a video’s clip editor, open **Find a clip by its captions**, select a matching track or import a local UTF-8 SRT/VTT, and click a cue to set the clip range. Save the selection as a separate VTT with timestamps relative to the clip.
 
 The workspace combines web imports and on-device processing. Filter images by minimum dimensions, convert images to PNG/JPEG/WebP, export available VTT/SRT captions, and organize folder or ZIP exports using filename templates and date, site or media-type subfolders. Local file processing uses the browser. Audio and video capture requires a supported encoder and a foreground tab.
+
+If YouTube rate-limits a Simplified Chinese or Dutch translation, the host can translate the video's matching English captions and preserve their timings. To enable this on a new host, run `python -m pip install -r requirements-captions.txt` and `python caption_translation.py install`. The two verified Argos packages include their OPUS-MT attribution. Prepared downloads identify locally translated subtitles in the player.
 
 Select Images and click a thumbnail to view it in the results, browse the gallery, or download the original. Available video covers appear here as well. Select Audio to preview or save a track in its source format. When only a combined video is available and its audio codec is supported, FFmpeg can extract the audio without re-encoding.
 

@@ -33,6 +33,7 @@ import time
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 import zipfile
 
+import caption_translation
 import providers
 from public_network import (AddressBlocked, PROXY_ENV, ProxyError, configured_proxy,
                             is_public_ip, parse_proxy, recover_fake_ip_proxy)
@@ -720,6 +721,7 @@ class Media:
     original_automatic: bool = False
     subtitle_urls: tuple = ()
     embedded_subtitle: "Media | LocalSubtitle | None" = None
+    caption_source: "Media | None" = field(default=None, repr=False)
 
     def subtitle_format(self):
         return self.suffix if self.suffix in {"mp4", "mkv", "webm"} else "mkv"
@@ -788,16 +790,41 @@ def display_items(items):
     return cards
 
 
+def youtube_caption_track(url):
+    parts = urlsplit(url)
+    if parts.hostname in providers.YOUTUBE_HOSTS and parts.path == "/api/timedtext":
+        query = parse_qs(parts.query)
+        if query.get("v") and query.get("lang"):
+            return tuple(query.get(field, [""])[0] for field in ("v", "lang", "kind", "name"))
+    return None
+
+
+def match_original_caption(subtitle, items, allowed_urls=None):
+    if not subtitle.translated:
+        return subtitle
+    target = caption_translation.supported_target(subtitle.target_language)
+    key = youtube_caption_track(subtitle.url)
+    if not key or caption_translation.language_tag(key[1]).split("-")[0] != "en" or not caption_translation.installed(target):
+        return subtitle
+    # Both tracks must be explicitly listed by the extractor for the same recording and audio language.
+    for candidate in items:
+        if (candidate.kind == "subtitle" and not candidate.translated
+                and (allowed_urls is None or candidate.url in allowed_urls)
+                and youtube_caption_track(candidate.url) == key):
+            return replace(subtitle, caption_source=candidate)
+    return subtitle
+
+
 def select_download(items, index, variant, subtitle_index=None):
     selected = items[index].select_format(variant)
     if subtitle_index is None:
-        return selected
+        return match_original_caption(selected, items) if selected.kind == "subtitle" else selected
     if (selected.kind != "video" or type(subtitle_index) is not int or not 0 <= subtitle_index < len(items)):
         raise AppError("invalid_selection")
     subtitle = items[subtitle_index]
     if subtitle.kind != "subtitle" or subtitle.url not in selected.subtitle_urls:
         raise AppError("invalid_selection")
-    return replace(selected, embedded_subtitle=subtitle)
+    return replace(selected, embedded_subtitle=match_original_caption(subtitle, items, selected.subtitle_urls))
 
 
 def wikimedia_article(url):
@@ -1581,6 +1608,7 @@ class Transfer:
         self.segments_total = 0
         self.rate_waits = {}
         self.rate_cutoff = None
+        self.caption_translation = ""
 
     def check(self):
         if self.cancelled.is_set():
@@ -1607,12 +1635,18 @@ class Transfer:
         with self.lock:
             result = {"stage": self.stage, "bytes": self.bytes,
                       "segmentsDone": self.segments_done, "segmentsTotal": self.segments_total}
+            if self.caption_translation:
+                result["captionTranslation"] = self.caption_translation
             if self.rate_waits:
                 until, stage = max(self.rate_waits.values(), key=lambda wait: wait[0])
                 result.update(stage="rateLimited", retryAfter=max(0, ceil(until - time.monotonic())))
                 if stage:
                     result["sourceStage"] = stage
             return result
+
+    def mark_translated_caption(self, target):
+        with self.lock:
+            self.caption_translation = target
 
     def wait_rate_limit(self, error, deadline, check_active):
         now = time.monotonic()
@@ -2284,7 +2318,7 @@ def download_tracks(tracks, paths, limit, deadline, transfer, item=None):
         return [task.result() for task in downloads]
 
 
-def run_ffmpeg(command, timeout, transfer):
+def run_media_process(command, timeout, transfer):
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if hasattr(subprocess, "CREATE_NO_WINDOW") else {}
     options.update(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if transfer is None:
@@ -2323,6 +2357,8 @@ def mux_subtitle_source(subtitle, path, limit, transfer):
         content = stream.read()
         if not demuxer or not SUBTITLE_CUE.search(content.replace(b"\r", b"\n")):
             raise AppError("subtitle_merge_failed", 422)
+        if not subtitle.translated and len(content) <= caption_translation.CAPTION_LIMIT and youtube_caption_track(subtitle.url):
+            CAPTION_CACHE.put(subtitle, content)
         path.write_bytes(content)
     return demuxer, size
 
@@ -2343,7 +2379,10 @@ def processed_media(item, limit, transfer=None):
         source_limit = limit
         if subtitle:
             caption_path = root / "subtitle"
-            caption_demuxer, caption_size = mux_subtitle_source(subtitle, caption_path, limit, transfer)
+            caption_transfer = transfer or Transfer()
+            caption_transfer.mark_translated_caption("")
+            caption_demuxer, caption_size = mux_subtitle_source(subtitle, caption_path, limit, caption_transfer)
+            translated_to = caption_transfer.caption_translation
             source_limit -= caption_size
             if source_limit <= 0:
                 raise AppError("too_large", 413, limit // MIB)
@@ -2387,14 +2426,19 @@ def processed_media(item, limit, transfer=None):
         if subtitle:
             language = subtitle.language if re.fullmatch(r"[A-Za-z0-9-]{1,40}", subtitle.language) else ""
             command.extend(["-c:s", SUBTITLE_CODECS[suffix], "-disposition:s:0", "default"])
-            if language:
+            if translated_to:
+                language = translated_to
+                title = translated_to + " (local machine translation)"
+                command.extend(["-metadata:s:s:0", "language=" + {"zh-Hans": "zho", "nl": "nld"}[translated_to],
+                                "-metadata:s:s:0", "handler_name=" + title, "-metadata:s:s:0", "title=" + title])
+            elif language:
                 command.extend(["-metadata:s:s:0", "language=" + language,
                                 "-metadata:s:s:0", "handler_name=" + language])
         command.extend(["-fs", str(limit + 1), str(output)])
         if transfer:
             transfer.set_stage(stage)
         try:
-            run_ffmpeg(command, 900 if item.transcode else 180, transfer)
+            run_media_process(command, 900 if item.transcode else 180, transfer)
             size = output.stat().st_size
         except (OSError, subprocess.SubprocessError) as error:
             if (isinstance(error, OSError) and disk_full(error)) or shutil.disk_usage(root).free < MIB:
@@ -2418,10 +2462,93 @@ def processed_media(item, limit, transfer=None):
             yield name, mime, size, file
 
 
+class CaptionCache:
+    def __init__(self):
+        self.entries = OrderedDict()
+        self.lock = threading.Lock()
+
+    def get(self, item):
+        key = (item.url, item.headers)
+        with self.lock:
+            if key in self.entries:
+                self.entries.move_to_end(key)
+                return self.entries[key]
+        return None
+
+    def put(self, item, content):
+        # Only validated originals and completed translations enter this bounded in-memory cache.
+        with self.lock:
+            self.entries[(item.url, item.headers)] = content
+            if len(self.entries) > 16:
+                self.entries.popitem(last=False)
+
+
+CAPTION_CACHE = CaptionCache()
+CAPTION_WORKER = threading.Lock()
+
+
+def translate_original_caption(item, transfer):
+    while not CAPTION_WORKER.acquire(timeout=0.25):
+        transfer.check()
+    try:
+        transfer.check()
+        cached = CAPTION_CACHE.get(item)
+        if cached is not None:
+            return cached
+        original = item.caption_source
+        content = CAPTION_CACHE.get(original)
+        if content is None:
+            try:
+                with open_media_file(original, caption_translation.CAPTION_LIMIT, False, transfer, False) as (_, mime, _, src):
+                    content = src.read()
+            except AppError as error:
+                if is_rate_limited(error):
+                    error.source_stage = "originalSubtitle"
+                raise
+            if mime not in SUBTITLE_DEMUXERS or not SUBTITLE_CUE.search(content):
+                raise AppError("captionTranslationFailed", 422)
+            CAPTION_CACHE.put(original, content)
+        target = caption_translation.supported_target(item.target_language)
+        transfer.set_stage("translatingSubtitles")
+        with TemporaryDirectory(prefix="page-media-translate-") as folder:
+            source, output = Path(folder) / "original", Path(folder) / "translated.vtt"
+            source.write_bytes(content)
+            command = [caption_translation.python_runner(), "-E", caption_translation.__file__,
+                       "translate", target, str(source), str(output)]
+            try:
+                run_media_process(command, MEDIA_TIME_LIMIT, transfer)
+            except subprocess.SubprocessError:
+                raise AppError("captionTranslationFailed", 422) from None
+            translated = output.read_bytes()
+        if not SUBTITLE_CUE.search(translated):
+            raise AppError("captionTranslationFailed", 422)
+        CAPTION_CACHE.put(item, translated)
+        return translated
+    finally:
+        CAPTION_WORKER.release()
+
+
 @contextmanager
 def media_file(item, limit, preview=False, *, transfer=None, stream=False):
     try:
-        with open_media_file(item, limit, preview, transfer, stream) as result:
+        with ExitStack() as stack:
+            fallback = item.caption_source is not None and not preview
+            translated = CAPTION_CACHE.get(item) if fallback else None
+            if translated is None:
+                try:
+                    result = stack.enter_context(open_media_file(item, limit, preview, transfer, stream and not fallback))
+                except AppError as error:
+                    if not (fallback and is_rate_limited(error) and error.source_stage == "subtitle"):
+                        raise
+                    transfer = transfer or Transfer()
+                    translated = translate_original_caption(item, transfer)
+            if translated is not None:
+                if len(translated) > limit:
+                    raise AppError("too_large", 413, limit // MIB)
+                if transfer:
+                    transfer.mark_translated_caption(caption_translation.supported_target(item.target_language))
+                result = (clean_filename(item.label, "vtt", "subtitle"), "text/vtt", len(translated),
+                          stack.enter_context(io.BytesIO(translated)))
             yield result
     except OSError as error:
         if disk_full(error):
@@ -2746,7 +2873,7 @@ class MediaHandler(BaseHTTPRequestHandler):
             requested = query.get("format", ["0"])
             if len(requested) != 1 or not re.fullmatch(r"[0-9]{1,2}", requested[0]):
                 raise AppError("invalid_selection")
-            item = item.select_format(int(requested[0]))
+            item = select_download(items, int(index), int(requested[0]))
             transfer_keys = query.get("transfer")
             if transfer_keys:
                 if len(transfer_keys) != 1 or not TRANSFER_PATH.fullmatch("/api/transfer/" + transfer_keys[0]):
