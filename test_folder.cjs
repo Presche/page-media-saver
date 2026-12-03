@@ -223,8 +223,8 @@ test("browser rows retain the requested format through readiness and failure", a
   await waitFor(() => ready.children[1].dataset.message === "nativeReady"
     && failed.children[1].dataset.message === "unsupported_media");
   assert.deepEqual(requests, ["/api/file/original/0?format=1", "/api/file/original/1?format=1"]);
-  assert.equal(ready.children[0], "2160p · MKV · ready · ");
-  assert.equal(failed.children[0], "2160p · MKV · failed · ");
+  assert.equal(ready.children[0].textContent, "2160p · MKV · ready");
+  assert.equal(failed.children[0].textContent, "2160p · MKV · failed");
 });
 
 test("revoked folder permissions allow re-selecting on retry and cancelling the picker keeps failures retryable", async () => {

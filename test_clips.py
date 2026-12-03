@@ -1,5 +1,6 @@
 """Exercise clip export through the HTTP server with real video and audio."""
 from contextlib import contextmanager
+from http.client import HTTPResponse
 from io import BytesIO
 import json
 from pathlib import Path
@@ -14,6 +15,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import app
+from test_app import MemorySocket
 
 
 class ClipSourceTest(unittest.TestCase):
@@ -22,6 +24,59 @@ class ClipSourceTest(unittest.TestCase):
                          "https://www.youtube.com/watch?v=iJHafIscEFM")
         self.assertEqual(app.clip_source_url("https://example.org/watch?viewkey=ab12&session=secret#time"),
                          "https://example.org/watch?viewkey=ab12")
+
+    @unittest.skipUnless(app.ffmpeg_executable(), "FFmpeg is required")
+    def test_range_export_keeps_original_resolution_and_reads_less_than_the_full_video(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source.mp4"
+            output = root / "selection.mp4"
+            ffmpeg = app.ffmpeg_executable()
+            subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=24",
+                            "-f", "lavfi", "-i", "sine=frequency=440", "-t", "90",
+                            "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "-g", "48",
+                            "-minrate", "3M", "-maxrate", "3M", "-bufsize", "3M",
+                            "-x264-params", "nal-hrd=cbr", "-c:a", "aac", str(source)], check=True)
+            raw = source.read_bytes()
+            url = "https://example.org/range.mp4"
+            requests = []
+
+            @contextmanager
+            def origin(target, headers):
+                self.assertEqual(target, url)
+                start, end = app.requested_span(headers["Range"], len(raw))
+                requests.append((start, end, headers.get("If-Range")))
+                wire = (f'HTTP/1.1 206 Partial\r\nContent-Type: video/mp4\r\nETag: "sample"\r\n'
+                        f"Content-Range: bytes {start}-{end}/{len(raw)}\r\n"
+                        f"Content-Length: {end - start + 1}\r\n\r\n").encode() + raw[start:end+1]
+                with HTTPResponse(MemorySocket(wire)) as response:
+                    response.begin()
+                    yield url, response
+
+            item = app.Media(url, "video", "Range sample", suffix="mp4")
+            with patch("app.fetch", origin), app.render_range_clip(item, 61000, 76000, "video") as result:
+                _, mime, length, stream, source_bytes = result
+                output.write_bytes(stream.read())
+                self.assertEqual(output.stat().st_size, length)
+                self.assertEqual(mime, "video/mp4")
+            self.assertLess(source_bytes, len(raw) * 0.6)
+            self.assertEqual(requests[0], (0, 0, None))
+            self.assertTrue(all(tag == '"sample"' for _, _, tag in requests[1:]))
+            decode = subprocess.run([ffmpeg, "-hide_banner", "-xerror", "-i", str(output),
+                                     "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"],
+                                    check=True, capture_output=True, text=True)
+            self.assertIn("Duration: 00:00:15.00", decode.stderr)
+            self.assertIn("480x270", decode.stderr)
+
+            def frame(path, second):
+                return subprocess.check_output([ffmpeg, "-v", "error", "-ss", str(second), "-i", str(path),
+                                                "-frames:v", "1", "-vf", "scale=32:18", "-threads", "1",
+                                                "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+
+            reference = frame(source, 61)
+            rendered = frame(output, 0)
+            self.assertEqual(len(rendered), len(reference))
+            self.assertLess(sum(abs(a - b) for a, b in zip(rendered, reference)) / len(reference), 2)
 
 
 @unittest.skipUnless(app.ffmpeg_executable() and shutil.which("ffprobe"), "FFmpeg and ffprobe are required")

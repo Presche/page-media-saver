@@ -55,7 +55,7 @@ const strings = {
 
     clipAction: "截取片段",
     closeClip: "收起剪辑",
-    clipHelp: "先准备所选画质的完整文件。时间可填分:秒或秒数，每段最多 5 分钟。",
+    clipHelp: "时间可填分:秒或秒数，每段最多 5 分钟。导出使用卡片上选定的画质。",
     clipStart: "起点",
     clipEnd: "终点",
     markTime: "取当前时间",
@@ -63,6 +63,8 @@ const strings = {
     exportVideo: "导出 MP4",
     exportAudio: "只导出音频",
     openingClip: "正在准备完整视频…",
+    openingPreview: "正在加载视频预览…",
+    exportingRange: "正在读取并编码所选片段…",
     exportingClip: "正在编码片段…",
     clipDone: "片段已就绪，已请求浏览器保存。",
     clipManual: "浏览器无法预览此格式。可输入时间导出片段。",
@@ -165,6 +167,11 @@ const strings = {
     nativeTranscoding: "正在转换画质",
     nativeReady: "文件已就绪，已请求浏览器下载。",
     nativeReadyTranslated: tag => `${captionOptionLabel({targetLanguage: tag})}字幕已在本机翻译，已请求浏览器下载。`,
+    taskReady: "文件已就绪。",
+    taskReadyTranslated: tag => `${captionOptionLabel({targetLanguage: tag})}字幕已在本机翻译，文件已就绪。`,
+    taskRemove: "移除任务",
+    taskRetry: "重试下载",
+    taskSave: "下载文件",
     saveAgain: "重新下载",
     download_expired: "下载已过期，请再次点击素材卡上的下载。",
     download_busy: "下载队列已满，请稍后重试。",
@@ -285,7 +292,7 @@ const strings = {
 
     clipAction: "Clip",
     closeClip: "Close editor",
-    clipHelp: "The selected video is prepared in full. Enter minutes:seconds or seconds. Clips can be up to 5 minutes.",
+    clipHelp: "Enter minutes:seconds or seconds. A clip can be up to 5 minutes. Export uses the quality chosen on the card.",
     clipStart: "Start",
     clipEnd: "End",
     markTime: "Use playhead",
@@ -293,6 +300,8 @@ const strings = {
     exportVideo: "Export MP4",
     exportAudio: "Export audio",
     openingClip: "Preparing full video…",
+    openingPreview: "Loading video preview…",
+    exportingRange: "Reading and encoding the selected clip…",
     exportingClip: "Encoding clip…",
     clipDone: "Clip ready. Download requested.",
     clipManual: "Preview unavailable for this format. Enter timestamps to export.",
@@ -395,6 +404,11 @@ const strings = {
     nativeTranscoding: "Converting quality",
     nativeReady: "File ready. Download requested from your browser.",
     nativeReadyTranslated: tag => `${captionOptionLabel({targetLanguage: tag})} subtitles translated on this computer. Browser download requested.`,
+    taskReady: "File ready.",
+    taskReadyTranslated: tag => `${captionOptionLabel({targetLanguage: tag})} subtitles translated on this computer. File ready.`,
+    taskRemove: "Remove task",
+    taskRetry: "Retry download",
+    taskSave: "Download file",
     saveAgain: "Download again",
     download_expired: "This download has expired. Click the download button on the item again.",
     download_busy: "The download queue is full. Try again shortly.",
@@ -1108,11 +1122,12 @@ function closeClip(focus = false) {
   if (focus) session.trigger.focus();
 }
 
-async function openClip(item, trigger) {
+function openClip(item, trigger) {
   closeClip();
   closeAudioPreview();
   const controller = new AbortController();
-  const session = { item, trigger, controller };
+  const index = formatIndex(item), formats = itemFormats(item), format = formats[index];
+  const session = { item, trigger, controller, format, source: fileUrl(item, index), ffmpeg: results.ffmpeg };
   clipSession = session;
   window.ClipCaptions?.open(item);
   const panel = element("clip-editor"), player = element("clip-player"), message = element("clip-state");
@@ -1122,49 +1137,87 @@ async function openClip(item, trigger) {
   element("clip-start").value = "0:00";
   element("clip-end").value = "0:15";
   for (const id of ["clip-in", "clip-out", "clip-preview", "clip-video", "clip-audio"]) element(id).disabled = true;
-  status(message, "openingClip");
   panel.scrollIntoView({block: "start"});
   element("clip-close").focus({preventScroll:true});
-  try {
-    const index = formatIndex(item);
-    const format = itemFormats(item)[index];
-    if (!canSave(format)) {
-      status(message, "captionsOnly");
-      return;
+  session.noAudio = Boolean(format.videoOnly);
+  session.canExport = Boolean(session.ffmpeg && canSave(format));
+  element("clip-video").disabled = !session.canExport;
+  element("clip-audio").disabled = !session.canExport || session.noAudio;
+  player.onloadedmetadata = () => {
+    if (clipSession !== session || !Number.isFinite(player.duration)) return;
+    window.ClipCaptions?.seekWhenReady();
+    if (element("clip-end").value === "0:15") element("clip-end").value = markClipTime(Math.min(15, player.duration));
+    element("clip-in").disabled = element("clip-out").disabled = element("clip-preview").disabled = false;
+    if (!session.exporting) status(message, session.ffmpeg ? null : "noClipEncoder");
+  };
+  player.ontimeupdate = () => {
+    if (session.previewEnd != null && player.currentTime >= session.previewEnd) {
+      const end = session.previewEnd;
+      session.previewEnd = null;
+      player.pause();
+      player.currentTime = end;
     }
-    session.noAudio = Boolean(format.videoOnly);
-    const prepared = await prepareDownload(fileUrl(item, index), controller.signal, (stage, progress) => {
-      if (clipSession === session) status(message, nativeProgress[stage] || "openingClip", [progress]);
-    });
-    if (clipSession !== session) { prepared.release(); return; }
-    session.prepared = prepared;
-    session.keepAlive = setInterval(() => fetch(prepared.ticket, {signal: controller.signal}).catch(() => {}), 60000);
-    element("clip-video").disabled = !results.ffmpeg;
-    element("clip-audio").disabled = !results.ffmpeg || session.noAudio;
-    player.onloadedmetadata = () => {
-      if (clipSession !== session || !Number.isFinite(player.duration)) return;
-      window.ClipCaptions?.seekWhenReady();
-      if (element("clip-end").value === "0:15") element("clip-end").value = markClipTime(Math.min(15, player.duration));
-      element("clip-in").disabled = element("clip-out").disabled = element("clip-preview").disabled = false;
-    };
+  };
+  player.onpause = () => { session.previewEnd = null; };
+  const preview = formats.map((quality, id) => ({ quality, id })).filter(({quality}) => quality.streamPreview)
+    .sort((a, b) => Number(a.quality.videoOnly) - Number(b.quality.videoOnly)
+      || Math.abs((a.quality.height || 360) - 360) - Math.abs((b.quality.height || 360) - 360)
+      || Number(b.quality.format === "MP4") - Number(a.quality.format === "MP4"))[0];
+  if (preview) {
+    status(message, "openingPreview");
     player.onerror = () => {
-      if (clipSession !== session) return;
-      element("clip-in").disabled = element("clip-out").disabled = element("clip-preview").disabled = true;
-      status(message, "clipManual");
+      if (clipSession === session) void loadPreparedClipPreview(session);
     };
-    player.ontimeupdate = () => {
-      if (session.previewEnd != null && player.currentTime >= session.previewEnd) {
-        const end = session.previewEnd;
-        session.previewEnd = null;
-        player.pause();
-        player.currentTime = end;
+    player.hidden = false;
+    player.src = fileUrl(item, preview.id).replace("/api/file/", "/api/clip-preview/");
+  } else {
+    return loadPreparedClipPreview(session);
+  }
+}
+
+function prepareClipSession(session) {
+  if (!session.preparing) {
+    session.preparing = prepareDownload(session.source, session.controller.signal, (stage, progress) => {
+      if (clipSession === session) status(element("clip-state"), nativeProgress[stage] || "openingClip", [progress]);
+    }).then(prepared => {
+      if (clipSession !== session) {
+        void prepared.release();
+        throw new DOMException("Clip closed", "AbortError");
       }
+      session.prepared = prepared;
+      session.keepAlive = setInterval(() => fetch(prepared.ticket, {signal: session.controller.signal}).catch(() => {}), 60000);
+      return prepared;
+    }).catch(error => {
+      session.preparing = null;
+      throw error;
+    });
+  }
+  return session.preparing;
+}
+
+async function loadPreparedClipPreview(session) {
+  const player = element("clip-player"), message = element("clip-state");
+  player.onerror = null;
+  player.removeAttribute("src");
+  player.load();
+  player.hidden = true;
+  if (!canSave(session.format)) {
+    if (!session.exporting) status(message, "captionsOnly");
+    return;
+  }
+  if (!session.exporting) status(message, "openingClip");
+  try {
+    const prepared = await prepareClipSession(session);
+    if (clipSession !== session) return;
+    player.onerror = () => {
+      for (const id of ["clip-in", "clip-out", "clip-preview"]) element(id).disabled = true;
+      if (!session.exporting) status(message, "clipManual");
     };
-    player.onpause = () => { session.previewEnd = null; };
     player.hidden = false;
     player.src = prepared.url + "?inline=1";
-    status(message, results.ffmpeg ? null : "noClipEncoder");
-  } catch (error) { if (clipSession === session) showError(message, error); }
+  } catch (error) {
+    if (clipSession === session && !session.exporting) showError(message, error);
+  }
 }
 
 function selectedClipRange() {
@@ -1181,7 +1234,7 @@ function selectedClipRange() {
 
 async function exportClip(mode) {
   const session = clipSession;
-  if (!session?.prepared || session.exporting || !results.ffmpeg) return;
+  if (!session?.canExport || session.exporting) return;
   const range = selectedClipRange();
   if (!range) return;
   const message = element("clip-state");
@@ -1190,7 +1243,26 @@ async function exportClip(mode) {
   element("clip-result").hidden = true;
   status(message, "exportingClip");
   try {
-    const {blob, name} = await requestClipExport(session.prepared, range, mode, session.controller.signal);
+    const {signal} = session.controller;
+    let output;
+    if (session.format.rangeClip && !session.preparing) {
+      const selection = new URL(session.source, location.href);
+      status(message, "exportingRange");
+      try {
+        const response = await request(selection.pathname.replace("/api/file/", "/api/clip-selection/"),
+          { ...range, mode, format: Number(selection.searchParams.get("format") || 0) }, signal);
+        output = {blob: await response.blob(), name: responseFilename(response)};
+      } catch (error) {
+        if (error?.error !== "clip_requires_prepare") throw error;
+      }
+    }
+    if (!output) {
+      status(message, "openingClip");
+      const prepared = await prepareClipSession(session);
+      status(message, "exportingClip");
+      output = await requestClipExport(prepared, range, mode, signal);
+    }
+    const {blob, name} = output;
     if (clipSession !== session) return;
     if (session.objectUrl) URL.revokeObjectURL(session.objectUrl);
     session.objectUrl = URL.createObjectURL(blob);
@@ -1217,7 +1289,7 @@ async function requestClipExport(prepared, range, mode, signal) {
 
 element("clip-preview").addEventListener("click", async () => {
   const session = clipSession;
-  if (!session?.prepared) return;
+  if (!session) return;
   const range = selectedClipRange();
   if (!range) return;
   const player = element("clip-player");
@@ -1652,20 +1724,77 @@ const browserFiles = new Map();
 const browserQueue = [];
 let activeBrowserFiles = 0;
 let localCaptionJob = 0;
+const taskStoragePrefix = "pms.download.";
+const taskStorageAge = 6 * 60 * 60 * 1000;
 
-async function prepareDownload(url, signal, report, subtitle, localCaption) {
+function rememberedTasks() {
+  try {
+    const storage = window.localStorage;
+    const files = [];
+    for (const key of Object.keys(storage)) {
+      if (!key.startsWith(taskStoragePrefix)) continue;
+      const id = key.slice(taskStoragePrefix.length);
+      let record;
+      try { record = JSON.parse(storage.getItem(key)); } catch { /* Remove the unreadable record. */ }
+      if (!/^[A-Za-z0-9_-]{22}$/.test(id) || !record?.item?.name || !Number.isFinite(record.created)
+          || Date.now() - record.created >= taskStorageAge
+          || !/^\/api\/file\/[A-Za-z0-9_-]{22}\/\d{1,3}\?format=\d{1,2}$/.test(record.url)) {
+        storage.removeItem(key);
+        continue;
+      }
+      files.push({...record, task: {id, destination: record.destination}, restored: true});
+    }
+    return files.sort((a, b) => a.created - b.created);
+  } catch {
+    return [];
+  }
+}
+
+function rememberTask(file, destination) {
+  if (file.task && !file.task.removed) return file.task;
+  if (!file.recoverable || file.localCaption || file.imageFormat !== "original") return undefined;
+  try {
+    const {id: itemId, name, kind, host, platform} = file.item;
+    const {url, index, rules, ordinal, subtitle, caption, originalSubtitle, localCaptionImport} = file;
+    const id = btoa(String.fromCharCode(...window.crypto.getRandomValues(new Uint8Array(16))))
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    window.localStorage.setItem(taskStoragePrefix + id, JSON.stringify({
+      url, index, rules, ordinal, subtitle, caption, originalSubtitle, localCaptionImport, destination,
+      item: {id: itemId, name, kind, host, platform}, label: downloadJobLabel(file), created: Date.now(),
+      recoverable: true, imageFormat: "original",
+    }));
+    return {id, destination};
+  } catch {
+    return undefined;
+  }
+}
+
+function releaseTicket(ticket) {
+  return fetch(ticket, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true,
+  }).catch(() => {});
+}
+
+function forgetTask(task) {
+  task.removed = true;
+  try { window.localStorage.removeItem(taskStoragePrefix + task.id); } catch { /* Storage may be disabled. */ }
+  return releaseTicket("/api/prepared/" + task.id);
+}
+
+async function prepareDownload(url, signal, report, subtitle, localCaption, task, retry) {
   const source = new URL(url, location.href);
   const body = {format: Number(source.searchParams.get("format") || 0)};
   if (localCaption) body.localCaption = localCaption;
   else if (Number.isInteger(subtitle)) body.subtitle = subtitle;
+  if (task) body.task = task.id;
   const response = await request(source.pathname.replace("/api/file/", "/api/prepare/"), body);
   const { ticket } = await response.json();
   let cleanup;
-  const release = () => cleanup ??= fetch(ticket, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true,
-  }).catch(() => {});
+  const release = () => cleanup ??= !task || task.removed ? releaseTicket(ticket) : Promise.resolve();
   signal.addEventListener("abort", release, { once: true });
   try {
+    signal.throwIfAborted();
+    if (task && retry) await request(ticket, {retry: true}, signal);
     let retries = 0;
     let pollDelay = 200;
     while (true) {
@@ -1703,10 +1832,12 @@ function snapshotExports(files) {
   const format = typeof selectedImageFormat === "function" ? selectedImageFormat() : "original";
   return files.map((file, index) => {
     const subtitle = selectedSubtitle(file.item, file.index);
+    const caption = Number.isInteger(subtitle) ? results.items.find(track => track.id === subtitle) : undefined;
     const originals = Number.isInteger(subtitle) ? results.items.filter(track => track.kind === "subtitle"
       && track.id !== subtitle && !track.translated && file.item.subtitleIds.includes(track.id)) : [];
     const originalSubtitle = originals.find(track => track.originalAutomatic) || originals.find(track => !track.automatic);
-    return { ...file, rules, ordinal: index + 1, subtitle, originalSubtitle,
+    return { ...file, rules, ordinal: index + 1, subtitle, caption, originalSubtitle,
+      recoverable: results?.recoverableDownloads === true,
       localCaptionImport: results?.localCaptionImport === true,
       imageFormat: file.item.kind === "image" ? format : "original" };
   });
@@ -1769,7 +1900,7 @@ async function prepareExport(file, signal, report) {
       return { url, name: output.name, size: output.blob.size, local: true,
         release: async () => URL.revokeObjectURL(url) };
     }
-    return await prepareDownload(file.url, signal, report, file.subtitle, file.localCaption);
+    return await prepareDownload(file.url, signal, report, file.subtitle, file.localCaption, file.task, file.retry);
   } catch (issue) {
     signal.throwIfAborted();
     throw {error: issue?.error || "requestError", detail: issue?.detail, retryAfter: issue?.retryAfter,
@@ -1814,14 +1945,16 @@ function addLocalCaptionAction(job) {
     button.disabled = true;
     try {
       const localCaption = await readLocalCaption(file);
-      if (job.row.isConnected) queueBrowserDownloads([{ ...job, subtitle: undefined, localCaption }]);
+      if (job.row.isConnected) queueBrowserDownloads([{
+        ...job, task: undefined, caption: undefined, label: undefined, retry: false, subtitle: undefined, localCaption,
+      }]);
     } catch (error) {
       showError(job.message, {error: error?.error || "captionInvalid"});
     } finally {
       button.disabled = false;
     }
   });
-  job.row.append(" ", button, input);
+  job.actions.append(" ", button, input);
 }
 
 function addCaptionDownloadActions(job, error) {
@@ -1835,9 +1968,10 @@ function addCaptionDownloadActions(job, error) {
     button.textContent = label;
     button.addEventListener("click", () => {
       button.disabled = true;
-      queueBrowserDownloads([{ ...job, subtitle }]);
+      const caption = Number.isInteger(subtitle) ? job.originalSubtitle : undefined;
+      queueBrowserDownloads([{ ...job, task: undefined, label: undefined, retry: false, subtitle, caption }]);
     }, { once: true });
-    job.row.append(" ", button);
+    job.actions.append(" ", button);
   };
   if (error.sourceStage !== "originalSubtitle" && job.originalSubtitle && job.originalSubtitle.id !== job.subtitle) {
     addAction(t("downloadOriginalCaptions", captionOptionLabel(job.originalSubtitle)), job.originalSubtitle.id);
@@ -1847,19 +1981,22 @@ function addCaptionDownloadActions(job, error) {
 }
 
 async function saveBrowserFile(job) {
+  job.actions.replaceChildren();
   try {
     const prepared = await prepareExport(job, job.controller.signal, (stage, progress) => {
       status(job.message, nativeProgress[stage], [progress]);
     });
+    job.controller.signal.throwIfAborted();
     const link = document.createElement("a");
     const original = prepared.name || job.item.name;
     const { name } = exportPath(job, original);
+    const automatic = !job.restored && job.task?.destination !== "folder";
     link.download = name;
     link.href = prepared.local || name === original ? prepared.url : prepared.url + "?name=" + encodeURIComponent(name);
     if (prepared.local) browserExportLeases.add(prepared.release);
     link.className = "quiet";
-    link.dataset.text = "saveAgain";
-    link.textContent = t("saveAgain");
+    link.dataset.text = automatic ? "saveAgain" : "taskSave";
+    link.textContent = t(link.dataset.text);
     link.addEventListener("click", async event => {
       if (!event.isTrusted || prepared.local) return;
       event.preventDefault();
@@ -1871,13 +2008,28 @@ async function saveBrowserFile(job) {
         showError(job.message, error, "saveStage");
       }
     });
-    job.row.append(" ", link);
-    if (prepared.captionTranslation) status(job.message, "nativeReadyTranslated", [prepared.captionTranslation]);
-    else status(job.message, "nativeReady");
-    link.click();
+    job.actions.append(" ", link);
+    if (job.task?.destination === "folder" && canPickFolder) addTaskFolderSave(job);
+    if (prepared.captionTranslation) {
+      status(job.message, automatic ? "nativeReadyTranslated" : "taskReadyTranslated", [prepared.captionTranslation]);
+    } else {
+      status(job.message, automatic ? "nativeReady" : "taskReady");
+    }
+    if (automatic) link.click();
   } catch (error) {
     if (!job.controller.signal.aborted) {
       showError(job.message, error, "saveStage");
+      if (job.task) {
+        const retry = taskButton("taskRetry");
+        retry.addEventListener("click", () => {
+          if (browserFiles.has(job.key)) return;
+          job.retry = true;
+          job.controller = new AbortController();
+          enqueueBrowserJob(job);
+          runBrowserQueue();
+        });
+        job.actions.append(retry);
+      }
       addCaptionDownloadActions(job, error);
     }
   } finally {
@@ -1887,10 +2039,53 @@ async function saveBrowserFile(job) {
   }
 }
 
+function taskButton(text) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "quiet";
+  button.dataset.text = text;
+  button.textContent = t(text);
+  return button;
+}
+
+function addTaskFolderSave(job) {
+  const button = taskButton("saveFolder");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const folder = await window.showDirectoryPicker({mode: "readwrite"});
+      if (job.task.removed) return;
+      const writer = {controller: job.controller, reservedNames: new Map()};
+      const filename = await writeDownload(folder, job, writer, (stage, progress) => {
+        if (stage === "folderWriting") status(job.message, stage, [1, 1, progress]);
+      });
+      void forgetTask(job.task);
+      status(job.message, "folderFileSaved", [filename]);
+      job.actions.replaceChildren();
+    } catch (error) {
+      if (error.name !== "AbortError") status(job.message, folderSaveError(error), issueArgs(error), true, "saveStage");
+    } finally {
+      button.disabled = false;
+    }
+  });
+  job.actions.append(" ", button);
+}
+
+function enqueueBrowserJob(job) {
+  status(job.message, "nativeQueued");
+  browserFiles.set(job.key, job);
+  browserQueue.push(job);
+}
+
 function runBrowserQueue() {
   while (browserQueue.length && activeBrowserFiles < 3) {
+    const job = browserQueue.shift();
+    if (job.controller.signal.aborted) {
+      browserFiles.delete(job.key);
+      continue;
+    }
     activeBrowserFiles++;
-    void saveBrowserFile(browserQueue.shift());
+    void saveBrowserFile(job);
   }
 }
 
@@ -1903,38 +2098,58 @@ function startBrowserDownloads(files) {
 }
 
 function queueBrowserDownloads(files) {
+  if (!files.length) return;
   const list = element("browser-downloads");
+  element("download-task-panel").hidden = false;
   list.hidden = false;
   if (!browserFiles.size) {
     clearBrowserExports();
-    list.replaceChildren();
+    list.replaceChildren(...Array.from(list.children).filter(row => row.dataset.taskId));
   }
   for (const file of files) {
     const { url } = file;
     const captionKey = file.localCaption ? `local-caption-${++localCaptionJob}` : file.subtitle ?? "";
-    const key = `${url}#${captionKey}`;
+    const key = file.restored && file.task ? file.task.id : `${url}#${captionKey}`;
     if (browserFiles.has(key)) continue;
+    const task = rememberTask(file, "browser");
     const row = document.createElement("p");
-    row.className = "status";
+    row.className = "status download-task";
     const message = document.createElement("span");
     message.className = "status native-file-status";
     message.setAttribute("role", "status");
-    row.append(downloadJobLabel(file) + " · ", message);
+    const title = document.createElement("strong");
+    title.className = "download-task-title";
+    title.textContent = [file.label || downloadJobLabel(file), file.caption && captionOptionLabel(file.caption)]
+      .filter(Boolean).join(" · ");
+    const actions = document.createElement("span");
+    actions.className = "download-task-actions";
+    row.append(title, message, actions);
     list.append(row);
-    status(message, "nativeQueued");
-    const job = { ...file, key, row, message, controller: new AbortController() };
-    browserFiles.set(key, job);
-    browserQueue.push(job);
+    const job = { ...file, task, key, row, message, actions, controller: new AbortController() };
+    if (task) {
+      row.dataset.taskId = task.id;
+      const remove = taskButton("taskRemove");
+      remove.addEventListener("click", () => {
+        void forgetTask(task);
+        job.controller.abort();
+        row.remove();
+        element("download-task-panel").hidden = list.children.length === 0;
+      });
+      row.append(remove);
+    }
+    enqueueBrowserJob(job);
   }
   runBrowserQueue();
 }
 
-window.addEventListener("pagehide", () => {
+window.addEventListener("pagehide", event => {
   closeClip();
   closeAudioPreview();
   clearBrowserExports();
-  browserQueue.length = 0;
-  for (const job of browserFiles.values()) job.controller.abort();
+  if (!event?.persisted) {
+    browserQueue.length = 0;
+    for (const job of browserFiles.values()) job.controller.abort();
+  }
 });
 
 function responseFilename(response) {
@@ -1993,8 +2208,9 @@ const folderStages = {
   sending: "folderReady",
 };
 
-async function fetchFolderPart(url, offset, signal) {
+async function fetchFolderPart(url, offset, signal, etag) {
   const headers = offset ? { Range: "bytes=" + offset + "-" } : {};
+  if (offset && etag) headers["If-Range"] = etag;
   let response;
   try {
     response = await fetch(url, { headers, signal });
@@ -2015,6 +2231,7 @@ async function writeDownload(folder, entry, job, report) {
   let group = "";
   let received = 0;
   let total = 0;
+  let etag;
   let nextReport = 0;
   let chunks = [];
   let buffered = 0;
@@ -2033,15 +2250,17 @@ async function writeDownload(folder, entry, job, report) {
       let reader;
       try {
         signal.throwIfAborted();
-        const response = await fetchFolderPart(prepared.url, received, signal);
+        const response = await fetchFolderPart(prepared.url, received, signal, etag);
         reader = response.body.getReader();
         if (response.status === 206) {
           const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("Content-Range") || "");
-          if (!total || !range || Number(range[1]) !== received || Number(range[2]) !== total - 1 || Number(range[3]) !== total) {
+          if (!total || !range || Number(range[1]) !== received || Number(range[2]) !== total - 1
+              || Number(range[3]) !== total || (etag && response.headers.get("ETag") !== etag)) {
             throw { error: "folderInterrupted" };
           }
         } else {
           total = Number(response.headers.get("Content-Length"));
+          etag = response.headers.get("ETag");
           if (received) {
             await writable.truncate(0);
             await writable.seek(0);
@@ -2109,15 +2328,18 @@ function folderSaveError(error) {
   return error?.name === "TypeError" ? "folderInterrupted" : "folderError";
 }
 
-function stopFolder() {
+function stopFolder(cancelTasks) {
   if (!folderJob || folderJob.controller.signal.aborted) return;
+  if (cancelTasks) {
+    for (const file of folderJob.files) if (file.task && !file.task.removed) void forgetTask(file.task);
+  }
   folderJob.controller.abort();
   cancelFolder.disabled = true;
   status(folderStatus, "folderCancelling");
 }
 
-cancelFolder.addEventListener("click", stopFolder);
-window.addEventListener("pagehide", stopFolder);
+cancelFolder.addEventListener("click", () => stopFolder(true));
+window.addEventListener("pagehide", () => stopFolder(false));
 
 async function folderDestination(retry) {
   const options = { mode: "readwrite" };
@@ -2152,7 +2374,7 @@ retryFolder.addEventListener("click", () => {
 async function saveFolderFiles(files, retry = null) {
   const controller = new AbortController();
   if (!retry) files = snapshotExports(files);
-  const job = { controller, reservedNames: new Map() };
+  const job = { controller, files, reservedNames: new Map() };
   folderJob = job;
   retryFolder.hidden = true;
   folderTransfer.classList.add("active");
@@ -2197,6 +2419,7 @@ async function saveFolderFiles(files, retry = null) {
       report("folderPreparing");
       try {
         const name = await writeDownload(folder, file, job, report);
+        if (file.task) void forgetTask(file.task);
         saved++;
         stillFailed.delete(file);
         status(state, "folderFileSaved", [name]);
@@ -2221,6 +2444,8 @@ async function saveFolderFiles(files, retry = null) {
     folder = await folderDestination(retry);
     controller.signal.throwIfAborted();
     for (const file of files) {
+      file.task = rememberTask(file, "folder");
+      file.retry = Boolean(retry);
       if (!file.state) {
         const row = document.createElement("li");
         const name = document.createElement("span");
@@ -2345,3 +2570,4 @@ element("archive").addEventListener("click", async () => {
 });
 
 updateNamePreview();
+queueBrowserDownloads(rememberedTasks());

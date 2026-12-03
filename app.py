@@ -4,7 +4,7 @@ import argparse
 from base64 import b64encode
 from collections import OrderedDict, deque
 from concurrent.futures import CancelledError, FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from email.utils import collapse_rfc2231_value, parsedate_to_datetime
 import errno
@@ -39,7 +39,7 @@ from public_network import (AddressBlocked, PROXY_ENV, ProxyError, configured_pr
                             is_public_ip, parse_proxy, recover_fake_ip_proxy)
 
 
-APP_VERSION = "0.5"
+APP_VERSION = "0.6"
 MIB = 1024 * 1024
 LOCAL_CAPTION_LIMIT = 2 * MIB
 JSON_BODY_LIMIT = 96 * 1024
@@ -566,13 +566,21 @@ class MediaReader:
 
 @contextmanager
 def fetch_media(url, headers, deadline, progress=None, *, direct_track=False, read_retries=4,
-                transfer=None, source_stage=None):
+                transfer=None, source_stage=None, checkpoint=None):
     stack = ExitStack()
     try:
         host = urlsplit(url).hostname or ""
         window = 2 * MIB if direct_track and host.endswith(".googlevideo.com") else 0
-        reader = MediaReader(url, headers, stack, deadline, progress, window, read_retries, transfer, source_stage)
+        reader = checkpoint.reader if checkpoint else None
+        if reader is None:
+            reader = MediaReader(url, headers, stack, deadline, progress, window, read_retries, transfer, source_stage)
+        else:
+            reader.stack, reader.deadline = stack, deadline
+            reader.check, reader.transfer = progress, transfer
+            reader.retries = reader.rate_retries = 0
         reader.reopen()
+        if checkpoint:
+            checkpoint.reader = reader
         yield reader.final, reader
     finally:
         # A write error from the caller is local to its destination.
@@ -733,6 +741,9 @@ class Media:
         data = self.format_data()
         if self.kind == "video":
             data.update(subtitleFormat=self.subtitle_format().upper(), subtitleStem=self.subtitle_stem())
+            if clip_file_source(self):
+                data["streamPreview"] = True
+                data["rangeClip"] = clip_file_source(self, for_export=True) is not None
         return data
 
     def format_data(self):
@@ -1703,6 +1714,22 @@ class PreparedTransfer(Transfer):
     def __init__(self):
         super().__init__()
         self.next_space_check = 0
+        self.retain_partial = False
+        self.checkpoint = None
+
+    def checkpoint_for(self, url, headers):
+        if self.checkpoint and not self.checkpoint.matches(url, headers):
+            self.discard_checkpoint()
+        if self.checkpoint is None:
+            self.checkpoint = DownloadCheckpoint()
+        with self.lock:
+            self.bytes = self.checkpoint.offset
+        return self.checkpoint
+
+    def discard_checkpoint(self):
+        if self.checkpoint:
+            self.checkpoint.close()
+            self.checkpoint = None
 
     def check(self):
         super().check()
@@ -1713,10 +1740,36 @@ class PreparedTransfer(Transfer):
             self.next_space_check = now + 1
 
 
+class DownloadCheckpoint:
+    """Keep an unfinished direct file and its source validator between attempts."""
+    def __init__(self):
+        self.storage = ExitStack()
+        try:
+            directory = self.storage.enter_context(TemporaryDirectory(prefix="page-media-partial-"))
+            self.file = self.storage.enter_context((Path(directory) / "source").open("w+b"))
+        except BaseException:
+            self.storage.close()
+            raise
+        self.reader = None
+
+    @property
+    def offset(self):
+        if self.reader is None or self.reader.length is None or self.reader.validator is None:
+            return 0
+        return self.reader.offset if self.reader.offset == self.file.tell() else 0
+
+    def matches(self, url, headers):
+        return bool(self.offset and self.reader.url == url and self.reader.request_headers == dict(headers))
+
+    def close(self):
+        self.storage.close()
+
+
 @dataclass
 class DownloadTicket:
     job: "PreparedFile"
     last_use: float
+    retained: bool = False
     readers: int = 0
     served: bool = False
 
@@ -1731,6 +1784,7 @@ class PreparedFile:
         self.error = None
         self.context = None
         self.media = None
+        self.etag = None
         self.last_use = time.monotonic()
         self.readers = 0
         self.file_lock = threading.Lock()
@@ -1751,6 +1805,7 @@ class PreparedDownloads:
     max_entries = MAX_BATCH * 2
     ready_ttl = 10 * 60
     polling_ttl = 3 * 60
+    task_ttl = 2 * 60 * 60
 
     def __init__(self):
         self.entries = {}
@@ -1771,6 +1826,7 @@ class PreparedDownloads:
         if job.context is not None:
             job.context.close()
             job.context = job.media = None
+        job.transfer.discard_checkpoint()
 
     def _release(self, key):
         ticket = self.entries.pop(key, None)
@@ -1784,7 +1840,11 @@ class PreparedDownloads:
     def _sweep(self):
         now = time.monotonic()
         for key, ticket in list(self.entries.items()):
-            ttl = self.polling_ttl if ticket.job.state in ("working", "queued") else self.ready_ttl
+            pending = ticket.job.state in ("working", "queued")
+            if ticket.retained:
+                ttl = MEDIA_TIME_LIMIT + self.task_ttl if pending else self.task_ttl
+            else:
+                ttl = self.polling_ttl if pending else self.ready_ttl
             if not ticket.readers and now - ticket.last_use >= ttl:
                 self._release(key)
         for job in list(self.jobs):
@@ -1796,7 +1856,8 @@ class PreparedDownloads:
             return
         now = time.monotonic()
         if now >= self.next_space_check and any(job.state in ("working", "queued") for job in self.jobs):
-            cached = sorted((job for job in self.jobs if job.can_evict()),
+            cached = sorted((job for job in self.jobs if job.can_evict()
+                             or job.state == "failed" and job.transfer.checkpoint),
                             key=lambda job: (bool(job.tickets), job.last_use))
             if cached:
                 self.next_space_check = now + 1
@@ -1807,79 +1868,114 @@ class PreparedDownloads:
                         break
                     if free >= 512 * MIB:
                         break
-                    self._discard(old)
+                    if old.can_evict():
+                        self._discard(old)
+                    else:
+                        old.transfer.discard_checkpoint()
         active = sum(job.state == "working" for job in self.jobs)
         # Reserve a full file limit for each active job, including interrupted workers
         # that have not finished releasing their temporary files.
         reserved = active * FILE_LIMIT + sum(job.media[2] for job in self.jobs if job.media)
+        reserved += sum(job.transfer.checkpoint.offset for job in self.jobs
+                        if job.state in ("failed", "queued") and job.transfer.checkpoint)
         for job in list(self.jobs):
             if active == self.max_active:
                 break
             if job.state != "queued":
                 continue
-            if reserved + FILE_LIMIT > (self.max_active + 1) * FILE_LIMIT:
+            needed = FILE_LIMIT - (job.transfer.checkpoint.offset if job.transfer.checkpoint else 0)
+            if reserved + needed > (self.max_active + 1) * FILE_LIMIT:
                 for old in sorted(self.jobs, key=lambda entry: entry.last_use):
                     if old.can_evict():
                         reserved -= old.media[2]
                         self._discard(old)
-                        if reserved + FILE_LIMIT <= (self.max_active + 1) * FILE_LIMIT:
-                            break
+                    elif old.state == "failed" and old.transfer.checkpoint:
+                        reserved -= old.transfer.checkpoint.offset
+                        old.transfer.discard_checkpoint()
+                    if reserved + needed <= (self.max_active + 1) * FILE_LIMIT:
+                        break
                 else:
                     break
             job.state = "working"
             active += 1
-            reserved += FILE_LIMIT
+            reserved += needed
             threading.Thread(target=self._prepare, args=(job,), daemon=True).start()
 
     def _prepare(self, job):
         context = ExitStack()
+        failure = None
         try:
             job.transfer.check()
+            resuming = bool(job.transfer.checkpoint and job.transfer.checkpoint.offset)
             try:
                 media = context.enter_context(media_file(job.item, FILE_LIMIT, transfer=job.transfer))
             except AppError as error:
-                changed = error.code == "source_changed" and bool(job.item.tracks) and all(
-                    track.format_id for track in job.item.tracks
-                )
+                changed = error.code == "source_changed"
+                refreshable = changed and bool(job.item.tracks) and all(track.format_id for track in job.item.tracks)
                 expired = (error.code == "upstream_status" and error.detail in (403, 410)
                            and error.origin_host.endswith(".googlevideo.com") and not job.transfer.snapshot()["segmentsDone"])
-                if not job.item.source_page or not (changed or expired):
+                # A changed representation must be read from byte zero.
+                if job.item.source_page and (refreshable or expired):
+                    job.transfer.discard_checkpoint()
+                    job.transfer.refresh_source("restarting" if changed else "refreshing")
+                    fresh = refresh_selected_video(job.item, job.transfer.check, allow_same_urls=changed)
+                elif changed and resuming:
+                    job.transfer.discard_checkpoint()
+                    job.transfer.refresh_source("restarting")
+                    fresh = job.item
+                else:
                     raise
-                # The failed context has removed its partial files. A changed source
-                # can be read from byte zero, including at the same signed URL.
-                job.transfer.refresh_source("restarting" if changed else "refreshing")
-                fresh = refresh_selected_video(job.item, job.transfer.check, allow_same_urls=changed)
                 job.transfer.check()
                 if fresh is None:
                     raise
-                if job.item.embedded_subtitle:
-                    fresh = replace(fresh, embedded_subtitle=job.item.embedded_subtitle)
-                media = context.enter_context(media_file(fresh, FILE_LIMIT, transfer=job.transfer))
+                job.item = replace(fresh, embedded_subtitle=job.item.embedded_subtitle, origin_page=job.item.origin_page)
+                media = context.enter_context(media_file(job.item, FILE_LIMIT, transfer=job.transfer))
             job.transfer.check()
             with self.lock:
                 job.media = media
                 job.context = context.pop_all()
+                job.etag = '"' + secrets.token_urlsafe(16) + '"'
                 job.state = "ready"
         except Exception as error:
             if not isinstance(error, AppError):
                 no_space = isinstance(error, OSError) and (error.errno == 28 or getattr(error, "winerror", None) in (39, 112))
                 error = AppError("disk_full", 507) if no_space else AppError("upstream_failed", 502)
-            with self.lock:
-                job.state = "failed"
-                job.error = (error.code, error.status, error.detail, error.retry_after, error.source_stage)
+            failure = error
         finally:
             context.close()
             with self.lock:
+                if failure:
+                    if not (job.transfer.checkpoint and job.transfer.checkpoint.offset
+                            and (transient_error(failure) or is_rate_limited(failure))):
+                        job.transfer.discard_checkpoint()
+                    job.state = "failed"
+                    job.error = (failure.code, failure.status, failure.detail, failure.retry_after, failure.source_stage)
                 job.last_use = time.monotonic()
                 if self.closed or job.transfer.cancelled.is_set() or job.error and not job.tickets:
                     self._discard(job)
                 self._schedule()
 
-    def start(self, item, selection):
+    def _existing(self, key, selection):
+        ticket = self.entries.get(key)
+        if ticket:
+            if not ticket.retained or ticket.job.selection != selection:
+                raise AppError("invalid_selection")
+            ticket.last_use = ticket.job.last_use = time.monotonic()
+            return key
+        return None
+
+    def existing(self, key, selection):
+        with self.lock:
+            self._sweep()
+            return self._existing(key, selection)
+
+    def start(self, item, selection, key=None):
         with self.lock:
             if self.closed:
                 raise AppError("download_busy", 503)
             self._sweep()
+            if key and self._existing(key, selection):
+                return key
             if len(self.entries) >= self.max_entries * 4:
                 old = min((key for key, ticket in self.entries.items() if ticket.served and not ticket.readers),
                           key=lambda key: self.entries[key].last_use, default=None)
@@ -1890,17 +1986,37 @@ class PreparedDownloads:
                         and not job.transfer.cancelled.is_set()), None)
             if job is None:
                 if len(self.jobs) >= self.max_entries:
-                    old = min((job for job in self.jobs if job.can_evict()), key=lambda job: job.last_use, default=None)
+                    old = min((job for job in self.jobs if job.can_evict() or job.state == "failed"),
+                              key=lambda job: job.last_use, default=None)
                     if old is None:
                         raise AppError("download_busy", 503)
                     self._discard(old)
                 job = PreparedFile(item, selection)
                 self.jobs.append(job)
-            key = secrets.token_urlsafe(16)
+            retained = key is not None
+            job.transfer.retain_partial |= retained
+            key = key or secrets.token_urlsafe(16)
             job.last_use = time.monotonic()
-            job.tickets[key] = self.entries[key] = DownloadTicket(job, job.last_use)
+            job.tickets[key] = self.entries[key] = DownloadTicket(job, job.last_use, retained)
             self._schedule()
             return key
+
+    def retry(self, key):
+        with self.lock:
+            ticket = self._get(key)
+            if not ticket.retained:
+                raise AppError("invalid_selection")
+            job = ticket.job
+            if job.state == "failed":
+                transfer = PreparedTransfer()
+                transfer.retain_partial = True
+                transfer.checkpoint = job.transfer.checkpoint
+                if transfer.checkpoint:
+                    transfer.bytes = transfer.checkpoint.offset
+                job.transfer = transfer
+                job.error = None
+                job.state = "queued"
+                self._schedule()
 
     def _get(self, key):
         ticket = self.entries.get(key)
@@ -2595,12 +2711,18 @@ def open_media_file(item, limit, preview, transfer, stream, *, named=False):
             file.seek(0)
             yield name, mime, size, file
         return
-    with download_buffer(item, transfer, named=named) as file:
+    url, headers = (track.url, track.headers) if track else (source, item.headers)
+    retain = (not named and not preview and isinstance(transfer, PreparedTransfer) and transfer.retain_partial
+              and item.kind in {"video", "audio", "file"})
+    checkpoint = transfer.checkpoint_for(url, headers) if retain else None
+    buffer = nullcontext(checkpoint.file) if checkpoint else download_buffer(item, transfer, named=named)
+    offset = checkpoint.offset if checkpoint else 0
+    with buffer as file:
         kind = track.kind if track else item.kind
         source_stage = kind if not preview and kind in {"video", "audio", "subtitle"} else None
-        with fetch_media(track.url if track else source, track.headers if track else item.headers,
+        with fetch_media(url, headers,
                          deadline, progress, direct_track=bool(track), transfer=transfer,
-                         source_stage=source_stage) as (final, response):
+                         source_stage=source_stage, checkpoint=checkpoint) as (final, response):
             attachment = "" if track or preview else attachment_filename(response)
             if track:
                 mime = track_mime(final, response, track)
@@ -2625,7 +2747,7 @@ def open_media_file(item, limit, preview, transfer, stream, *, named=False):
                     raise AppError("too_large", 413, limit // MIB)
                 yield name, mime, size, response
                 return
-            size = copy_bounded(response, file, limit, deadline, progress)
+            size = copy_bounded(response, file, limit, deadline, progress, offset=offset)
         if not size:
             raise AppError("empty_media", 422)
         file.seek(0)
@@ -2660,6 +2782,160 @@ def build_archive(items, output):
 
 
 CLIP_LIMIT = 128 * MIB
+CLIP_SOURCE_LIMIT = 256 * MIB
+CLIP_PREVIEW_PATH = re.compile(r"/api/clip-preview/([A-Za-z0-9_-]{22})/(\d{1,3})")
+CLIP_SELECTION_PATH = re.compile(r"/api/clip-selection/([A-Za-z0-9_-]{22})/(\d{1,3})")
+
+
+def clip_file_source(item, *, for_export=False):
+    if item.kind != "video" or item.transcode or len(item.tracks) > 1:
+        return None
+    source = item.tracks[0] if item.tracks else item
+    if item.tracks and source.mode != "file":
+        return None
+    formats = {"mp4", "m4v"} if for_export else {"mp4", "m4v", "webm", "ogv"}
+    return source if source.suffix in formats else None
+
+
+def requested_span(value, size):
+    match = re.fullmatch(r"bytes=(\d{0,18})-(\d{0,18})", value)
+    if not match or not any(match.groups()):
+        return None
+    first, last = match.groups()
+    if not first:
+        return (max(0, size - int(last)), size - 1) if int(last) else None
+    start = int(first)
+    end = min(int(last), size - 1) if last else size - 1
+    return (start, end) if start <= end else None
+
+
+@contextmanager
+def ranged_video(source, requested=None, validator=None):
+    headers = dict(source.headers)
+    if requested:
+        if not re.fullmatch(r"bytes=(?:\d{1,18}-\d{0,18}|-\d{1,18})", requested):
+            raise AppError("invalid_selection", 416)
+        headers["Range"] = requested
+        if validator:
+            headers["If-Range"] = validator[1]
+    if not MEDIA_CONNECTIONS.acquire(timeout=CONNECT_TIMEOUT):
+        raise AppError("download_busy", 503)
+    try:
+        with fetch(source.url, headers) as (final, response):
+            mime = media_mime(final, response, source.suffix, "video")
+            if mime not in {"video/mp4", "application/mp4", "video/x-m4v", "video/webm", "video/ogg"}:
+                raise unexpected_media(response, "video")
+            if response.status == 206:
+                span = re.fullmatch(r"bytes (\d{1,18})-(\d{1,18})/(\d{1,18})", response.getheader("Content-Range", ""))
+                if not span:
+                    raise AppError("clip_requires_prepare", 422)
+                start, end, size = map(int, span.groups())
+                expected = requested_span(requested or "", size)
+                if (not expected or start != expected[0] or not start <= end <= expected[1]
+                        or response.length not in (None, end - start + 1)):
+                    raise AppError("clip_requires_prepare", 422)
+            else:
+                start, end, size = 0, None, response.length
+            if size is not None and (not size or size > FILE_LIMIT):
+                raise AppError("too_large" if size else "empty_media", 413 if size else 422, FILE_LIMIT // MIB)
+            yield final, response, "video/mp4" if mime == "application/mp4" else mime, start, end, size
+    finally:
+        MEDIA_CONNECTIONS.release()
+
+
+class ClipRangeInput:
+    """Serve one validated MP4 representation to the local FFmpeg process."""
+    def __init__(self, source):
+        self.source = source
+        self.closed = threading.Event()
+        self.bytes = 0
+        self.lock = threading.Lock()
+        self.error = None
+        with ranged_video(source, "bytes=0-0") as (final, response, mime, _, end, size):
+            validator = range_validator(response)
+            if end != 0 or not validator or mime not in {"video/mp4", "video/x-m4v"}:
+                raise AppError("clip_requires_prepare", 422)
+            if len(response.read(1)) != 1:
+                raise AppError("clip_requires_prepare", 422)
+            self.final, self.size, self.validator = final, size, validator
+            self.bytes = 1
+
+    def write_to(self, destination, start, end):
+        while start <= end and not self.closed.is_set():
+            stop = min(end, start + 2 * MIB - 1)
+            with ranged_video(self.source, f"bytes={start}-{stop}", self.validator) as (final, response, mime, _, last, size):
+                if (final != self.final or last is None or size != self.size
+                        or mime not in {"video/mp4", "video/x-m4v"}
+                        or response.getheader(self.validator[0]) not in (None, self.validator[1])):
+                    raise AppError("clip_requires_prepare", 422)
+                while start <= last and not self.closed.is_set():
+                    amount = min(last + 1 - start, 64 * 1024)
+                    with self.lock:
+                        budget = min(CLIP_SOURCE_LIMIT, FILE_LIMIT) - self.bytes
+                        if budget <= 0:
+                            raise AppError("clip_requires_prepare", 422)
+                        amount = min(amount, budget)
+                        self.bytes += amount
+                    chunk = response.read1(amount)
+                    with self.lock:
+                        self.bytes -= amount - len(chunk)
+                    if not chunk:
+                        raise AppError("upstream_failed", 502)
+                    destination.write(chunk)
+                    start += len(chunk)
+
+
+@contextmanager
+def clip_range_relay(source):
+    relay = ClipRangeInput(source)
+    path = "/" + secrets.token_urlsafe(16) + ".mp4"
+
+    class ClipRelayHandler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            self.connection.settimeout(15)
+            if self.path != path or self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+                self.send_error(404)
+                return
+            requested = self.headers.get("Range")
+            span = requested_span(requested, relay.size) if requested else (0, relay.size - 1)
+            if not span:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{relay.size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            start, end = span
+            try:
+                self.send_response(206 if requested else 200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(end - start + 1))
+                self.send_header("Accept-Ranges", "bytes")
+                if requested:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{relay.size}")
+                self.end_headers()
+                if self.command == "GET":
+                    relay.write_to(self.wfile, start, end)
+            except AppError as error:
+                relay.error = error
+                relay.closed.set()
+            except (OSError, http.client.HTTPException):
+                # The decoder often closes the previous connection when it seeks.
+                pass
+
+        do_HEAD = do_GET
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), ClipRelayHandler) as server:
+        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}{path}", relay
+        finally:
+            relay.closed.set()
+            server.shutdown()
+            worker.join()
 
 
 def clip_range(data):
@@ -2672,9 +2948,6 @@ def clip_range(data):
 
 @contextmanager
 def render_clip(job, start, end, mode):
-    executable = ffmpeg_executable()
-    if not executable:
-        raise AppError("ffmpeg_required", 422)
     name, mime, size, original = job.media
     demuxer = DEMUXERS.get(PurePosixPath(name).suffix.lower().lstrip("."))
     if job.item.kind != "video" or not mime.startswith("video/") or not demuxer:
@@ -2694,14 +2967,31 @@ def render_clip(job, start, end, mode):
                         raise AppError("upstream_failed", 502)
                     dst.write(chunk)
                     offset += len(chunk)
+        with encode_clip(job.item, name, source, demuxer, start, end, mode) as result:
+            yield result
+
+
+@contextmanager
+def encode_clip(item, name, source, demuxer, start, end, mode, *, seek_http=False):
+    executable = ffmpeg_executable()
+    if not executable:
+        raise AppError("ffmpeg_required", 422)
+    with TemporaryDirectory(prefix="page-media-export-") as folder:
+        root = Path(folder)
         suffix = "mp4" if mode == "video" else "m4a"
         output = root / ("clip." + suffix)
         stamp = f"{start / 1000:.3f}-{end / 1000:.3f}s"
-        origin = job.item.origin_page or job.item.source_page
+        origin = item.origin_page or item.source_page
         comment = f"Source: {origin}\nRange: {stamp}" if origin else f"Range: {stamp}"
+        input_options = ["-protocol_whitelist", "file,pipe"]
+        if seek_http:
+            # Only the private relay is reachable through the MOV demuxer. External
+            # data references inside the media must stay disabled.
+            input_options = ["-protocol_whitelist", "http,tcp", "-seekable", "1", "-rw_timeout", "25000000",
+                             "-enable_drefs", "0", "-use_absolute_path", "0"]
         cmd = [executable, "-nostdin", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
                "-filter_threads", "1", "-ss", f"{start / 1000:.3f}", "-threads", "2", "-f", demuxer,
-               "-protocol_whitelist", "file,pipe", "-i", str(source), "-t", f"{(end - start) / 1000:.3f}",
+               *input_options, "-i", str(source), "-t", f"{(end - start) / 1000:.3f}",
                "-map_metadata", "-1", "-map_chapters", "-1"]
         if mode == "video":
             cmd.extend(["-map", "0:v:0", "-map", "0:a:0?", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
@@ -2711,6 +3001,9 @@ def render_clip(job, start, end, mode):
         cmd.extend(["-c:a", "aac", "-b:a", "192k", "-metadata", "comment=" + comment, "-movflags", "+faststart",
                     "-fs", str(CLIP_LIMIT + 1), str(output)])
         kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        if seek_http:
+            cmd.insert(1, "-xerror")
+            kwargs["env"] = {name: value for name, value in os.environ.items() if not name.lower().endswith("_proxy")}
         try:
             result = subprocess.run(cmd, capture_output=True, timeout=600, **kwargs)
         except (OSError, subprocess.TimeoutExpired):
@@ -2727,6 +3020,34 @@ def render_clip(job, start, end, mode):
         with output.open("rb") as stream:
             yield clean_filename(PurePosixPath(name).stem[:59-len(stamp)] + "_" + stamp, suffix, mode), (
                 "video/mp4" if mode == "video" else "audio/mp4"), output.stat().st_size, stream
+
+
+@contextmanager
+def render_range_clip(item, start, end, mode):
+    if not ffmpeg_executable():
+        raise AppError("ffmpeg_required", 422)
+    source = clip_file_source(item, for_export=True)
+    if source is None:
+        raise AppError("clip_requires_prepare", 422)
+    with ExitStack() as stack:
+        try:
+            url, relay = stack.enter_context(clip_range_relay(source))
+            name = item.subtitle_stem() + ".mp4"
+            try:
+                result = stack.enter_context(encode_clip(item, name, url, "mov", start, end, mode, seek_http=True))
+            except AppError:
+                if relay.error:
+                    raise relay.error from None
+                raise
+            relay.closed.set()
+            if relay.error:
+                raise relay.error
+        except AppError as error:
+            if (error.code == "clip_failed" or transient_error(error)
+                    or error.code == "upstream_status" and error.detail in {400, 403, 404, 410, 416}):
+                raise AppError("clip_requires_prepare", 422) from None
+            raise
+        yield (*result, relay.bytes)
 
 
 class MediaServer(ThreadingHTTPServer):
@@ -2821,7 +3142,10 @@ class MediaHandler(BaseHTTPRequestHandler):
         self.run_request(self.post)
 
     def do_HEAD(self):
-        self.run_request(self.prepared_file)
+        if CLIP_PREVIEW_PATH.fullmatch(urlsplit(self.path).path):
+            self.run_request(self.get)
+        else:
+            self.run_request(self.prepared_file)
 
     def run_request(self, action):
         try:
@@ -2856,6 +3180,14 @@ class MediaHandler(BaseHTTPRequestHandler):
         if transfer_path:
             self.json_response(self.server.transfers.get(transfer_path[1]).snapshot())
             return
+        preview = CLIP_PREVIEW_PATH.fullmatch(path)
+        if preview:
+            formats = parse_qs(target.query, keep_blank_values=True).get("format", ["0"])
+            if len(formats) != 1 or not re.fullmatch(r"\d{1,2}", formats[0]):
+                raise AppError("invalid_selection")
+            item = self.selected_video(preview[1], int(preview[2]), int(formats[0]))
+            self.clip_preview(item)
+            return
         match = re.fullmatch(r"/api/(preview|file)/([\w-]{22})/(\d{1,3})", path)
         if not match:
             raise AppError("not_found", 404)
@@ -2883,6 +3215,37 @@ class MediaHandler(BaseHTTPRequestHandler):
                 return
         self.send_file(item, limit, preview)
 
+    def selected_video(self, scan, index, variant):
+        items = self.server.scans.get(scan)
+        if index >= len(items) or items[index].kind != "video":
+            raise AppError("invalid_selection")
+        return items[index].select_format(variant)
+
+    def clip_preview(self, item):
+        source = clip_file_source(item)
+        if source is None:
+            raise AppError("clip_requires_prepare", 422)
+        with ranged_video(source, self.headers.get("Range")) as (_, response, mime, start, end, size):
+            headers = {"Content-Disposition": "inline"}
+            length = size
+            if end is not None:
+                headers.update({"Content-Range": f"bytes {start}-{end}/{size}", "Accept-Ranges": "bytes"})
+                length = end - start + 1
+            self.start_response(response.status, mime, length, headers)
+            if self.command == "HEAD":
+                return
+            try:
+                remaining = length if length is not None else FILE_LIMIT
+                timeout = time.monotonic() + MEDIA_TIME_LIMIT
+                while remaining and time.monotonic() < timeout:
+                    chunk = response.read1(min(remaining, 64 * 1024))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+            except (OSError, http.client.HTTPException):
+                self.close_connection = True
+
     def prepared_file(self):
         match = re.fullmatch(r"/api/download/([\w-]{22})/([^/]+)", urlsplit(self.path).path)
         if not match:
@@ -2899,8 +3262,11 @@ class MediaHandler(BaseHTTPRequestHandler):
                     suffix = PurePosixPath(name).suffix
                     stem = alias[0].removesuffix(suffix) if suffix else alias[0]
                     name = clean_filename(stem, suffix.lstrip("."), job.item.kind)
-                headers = {"Content-Disposition": "inline" if inline else disposition(name), "Accept-Ranges": "bytes"}
+                headers = {"Content-Disposition": "inline" if inline else disposition(name), "Accept-Ranges": "bytes",
+                           "ETag": job.etag}
                 requested = self.headers.get("Range")
+                if self.headers.get("If-Range") not in (None, job.etag):
+                    requested = None
                 if requested is not None:
                     part = re.fullmatch(r"bytes=(\d{0,20})-(\d{0,20})", requested)
                     if part and (part[1] or part[2]):
@@ -2980,43 +3346,67 @@ class MediaHandler(BaseHTTPRequestHandler):
         if not isinstance(data, dict) or (int(size) > JSON_BODY_LIMIT and "localCaption" not in data):
             raise AppError("invalid_input")
         clip = re.fullmatch(r"/api/clip/([\w-]{22})", path)
-        if clip:
+        clip_selection = CLIP_SELECTION_PATH.fullmatch(path)
+        if clip or clip_selection:
             start, end, mode = clip_range(data)
             if not self.server.clips.acquire(blocking=False):
                 raise AppError("clip_busy", 429)
             try:
-                name = self.server.prepared.status(clip[1]).get("name")
-                with self.server.prepared.read(clip[1], name) as job:
-                    with render_clip(job, start, end, mode) as (filename_out, mime, length, stream):
-                        self.start_response(200, mime, length, {"Content-Disposition": disposition(filename_out)})
-                        try:
-                            shutil.copyfileobj(stream, self.wfile, 256 * 1024)
-                        except (BrokenPipeError, ConnectionError):
-                            self.close_connection = True
+                with ExitStack() as stack:
+                    headers = {}
+                    if clip_selection:
+                        item = self.selected_video(clip_selection[1], int(clip_selection[2]), data.get("format", 0))
+                        filename_out, mime, length, stream, source_bytes = stack.enter_context(
+                            render_range_clip(item, start, end, mode))
+                        headers["X-Clip-Source-Bytes"] = str(source_bytes)
+                    else:
+                        name = self.server.prepared.status(clip[1]).get("name")
+                        job = stack.enter_context(self.server.prepared.read(clip[1], name))
+                        filename_out, mime, length, stream = stack.enter_context(render_clip(job, start, end, mode))
+                    headers["Content-Disposition"] = disposition(filename_out)
+                    self.start_response(200, mime, length, headers)
+                    try:
+                        shutil.copyfileobj(stream, self.wfile, 256 * 1024)
+                    except (BrokenPipeError, ConnectionError):
+                        self.close_connection = True
             except OSError as error:
                 raise AppError("disk_full" if disk_full(error) else "clip_failed", 507 if disk_full(error) else 502) from None
             finally:
                 self.server.clips.release()
             return
         if prepare:
-            items = self.server.scans.get(prepare[1], hold_seconds=MEDIA_TIME_LIMIT + 45 * 60)
             index, variant = int(prepare[2]), data.get("format", 0)
-            if index >= len(items) or type(variant) is not int:
+            subtitle, task = data.get("subtitle"), data.get("task")
+            if (type(variant) is not int or subtitle is not None and type(subtitle) is not int
+                    or task is not None and (not isinstance(task, str) or not re.fullmatch(r"[A-Za-z0-9_-]{22}", task))):
                 raise AppError("invalid_selection")
-            subtitle = data.get("subtitle")
-            selection = select_download(items, index, variant, subtitle)
+            imported = None
             subtitle_key = subtitle
             if "localCaption" in data:
-                if "subtitle" in data or selection.kind != "video":
+                if "subtitle" in data:
                     raise AppError("invalid_selection")
                 imported = local_subtitle(data["localCaption"])
-                selection = replace(selection, embedded_subtitle=imported)
                 subtitle_key = hashlib.sha256(imported.content).digest()
-            key = self.server.prepared.start(selection, (prepare[1], index, variant, subtitle_key))
+            identity = (prepare[1], index, variant, subtitle_key)
+            key = self.server.prepared.existing(task, identity) if task else None
+            if key is None:
+                items = self.server.scans.get(prepare[1], hold_seconds=MEDIA_TIME_LIMIT + 45 * 60)
+                if index >= len(items):
+                    raise AppError("invalid_selection")
+                selection = select_download(items, index, variant, subtitle)
+                if imported:
+                    if selection.kind != "video":
+                        raise AppError("invalid_selection")
+                    selection = replace(selection, embedded_subtitle=imported)
+                key = self.server.prepared.start(selection, identity, task)
             self.json_response({"ticket": f"/api/prepared/{key}"}, 202)
             return
         release = re.fullmatch(r"/api/prepared/([\w-]{22})", path)
         if release:
+            if data.get("retry") is True:
+                self.server.prepared.retry(release[1])
+                self.json_response({"ticket": path}, 202)
+                return
             self.server.prepared.release(release[1])
             self.json_response({"released": True})
             return
@@ -3037,6 +3427,7 @@ class MediaHandler(BaseHTTPRequestHandler):
                 options = {
                     "maxBatch": MAX_BATCH, "ffmpeg": bool(ffmpeg_executable()),
                     "version": APP_VERSION, "folderProgress": True, "preparedDownloads": True, "sharedPreparations": True,
+                    "recoverableDownloads": True,
                     "audioTracks": True, "clipExport": True, "embeddedSubtitles": True, "localCaptionImport": True,
                     "networkRoute": "proxy" if configured_proxy() else "direct",
                 }

@@ -130,6 +130,21 @@ h1 { font-size: clamp(32px, 4vw, 56px); letter-spacing: -.055em; font-weight: 74
 .status { margin: 11px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
 .status:empty { margin: 0; }
 .status.error { color: #992b29; }
+.download-task-panel {
+  padding: 14px clamp(14px,1.8vw,24px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.download-task-panel h2 { margin: 0 0 7px; font-size: 1.06rem; }
+.download-task {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px;
+  margin: 0; padding: 9px 0; border-top: 1px solid var(--line);
+}
+.download-task-title { flex: 1 1 17rem; color: var(--ink); overflow-wrap: anywhere; }
+.download-task .native-file-status { flex: 1 1 12rem; margin: 0; }
+.download-task-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.download-task .quiet { padding: 4px 9px; line-height: 1.45; }
 .folder-transfer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

@@ -122,7 +122,7 @@ test("subtitle rejection offers deliberate alternatives at the original video qu
   const row = element("download-row");
   const requests = [];
   context.queueBrowserDownloads = files => requests.push(...files.map(({url, index, subtitle}) => ({url, index, subtitle})));
-  context.addCaptionDownloadActions({row, subtitle: 3, index: 9, url: "/api/file/token/0?format=9",
+  context.addCaptionDownloadActions({row, actions: row, subtitle: 3, index: 9, url: "/api/file/token/0?format=9",
     originalSubtitle: {id: 8, language: "en-orig", automatic: true, originalAutomatic: true}},
   {error: "upstream_status", detail: 429, sourceStage: "subtitle"});
   assert.deepEqual(requests, []);
@@ -147,7 +147,7 @@ test("a local subtitle is only requested after a file is selected, keeping the f
     return Response.json({state: "ready"});
   });
   const row = element("download-row");
-  const snapshot = {row, message: element("download-status"), subtitle: 3, index: 9,
+  const snapshot = {row, actions: row, message: element("download-status"), subtitle: 3, index: 9,
     localCaptionImport: true, url: "/api/file/original-scan/0?format=9", rules: {folder: "saved"}};
   let imported;
   context.queueBrowserDownloads = files => { [imported] = files; };
@@ -174,7 +174,7 @@ test("the import action rejects an invalid local subtitle and leaves the action 
   const {context, element} = workspace();
   const row = element("download-row"), message = element("download-status");
   context.queueBrowserDownloads = () => assert.fail("An invalid caption must not start another download");
-  context.addCaptionDownloadActions({row, message, subtitle: 3, localCaptionImport: true},
+  context.addCaptionDownloadActions({row, actions: row, message, subtitle: 3, localCaptionImport: true},
     {error: "upstream_status", detail: 429, sourceStage: "subtitle"});
   const button = row.children.at(-2), picker = row.children.at(-1);
   picker.files = [localSubtitleFile("broken.srt", "no caption timing")];

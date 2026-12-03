@@ -68,7 +68,10 @@
         <p id="device-status" class="status" role="status"></p>
       </section>
     </div>
-    <div id="browser-downloads" hidden></div>
+    <section id="download-task-panel" class="download-task-panel" aria-labelledby="download-task-heading" hidden>
+      <h2 id="download-task-heading"><span class="zh">下载任务</span><span class="en" lang="en">Downloads</span></h2>
+      <div id="browser-downloads" hidden></div>
+    </section>
     <div id="folder-transfer" class="folder-transfer" hidden>
       <div>
         <p id="folder-status" class="status" role="status" aria-live="polite"></p>
@@ -135,7 +138,7 @@
       <section id="clip-editor" class="clip-editor" aria-labelledby="clip-title" hidden>
         <header><h3 id="clip-title"></h3><button type="button" class="quiet" id="clip-close" data-text="closeClip">收起剪辑</button></header>
         <video id="clip-player" controls playsinline preload="metadata" hidden></video>
-        <p id="clip-help" class="hint" data-text="clipHelp">先准备所选画质的完整文件。时间可填分:秒或秒数，每段最多 5 分钟。</p>
+        <p id="clip-help" class="hint" data-text="clipHelp">时间可填分:秒或秒数，每段最多 5 分钟。导出使用卡片上选定的画质。</p>
         <details id="cap-panel" class="caption-panel">
           <summary><span class="zh">按字幕找片段</span><span class="en" lang="en">Find a clip by its captions</span></summary>
           <div class="caption-inputs">
