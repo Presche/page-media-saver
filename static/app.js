@@ -54,6 +54,7 @@ const strings = {
     viewImage: "查看大图",
     previewImage: name => `预览图片 · ${name}`,
     videoCoverName: name => `视频封面 · ${name}`,
+    audioPreviewName: name => `公开试听版 · ${name}`,
     previewLoading: "正在加载图片…",
     previewUnavailable: "图片预览不可用，仍可尝试下载原文件。",
     previewThumbnail: "当前显示缩略图，仍可尝试下载原图。",
@@ -93,6 +94,7 @@ const strings = {
     route_proxy: "本次使用本机代理",
     route_direct: "本次使用直连",
     no_media: "这条链接没有返回可下载的文件。",
+    stream_encrypted: "来源对这个分段流使用了加密，无法保存此版本。",
     stream_unsupported: "这个分段流格式目前无法保存。",
     ffmpeg_required: "需要 FFmpeg",
     quality: "下载画质",
@@ -258,6 +260,7 @@ const strings = {
     viewImage: "View image",
     previewImage: name => `Preview image · ${name}`,
     videoCoverName: name => `Video cover · ${name}`,
+    audioPreviewName: name => `Public audio preview · ${name}`,
     previewLoading: "Loading image…",
     previewUnavailable: "Image preview unavailable. You can still try downloading the original.",
     previewThumbnail: "Showing a thumbnail. You can still try downloading the original.",
@@ -297,6 +300,7 @@ const strings = {
     route_proxy: "Using local proxy",
     route_direct: "Using direct connection",
     no_media: "This link did not return any downloadable files.",
+    stream_encrypted: "The source encrypts this stream. This version cannot be saved.",
     stream_unsupported: "This segmented stream format could not be saved.",
     ffmpeg_required: "Requires FFmpeg",
     quality: "Download quality",
@@ -1142,7 +1146,8 @@ function mediaCard(item) {
   content.className = "asset-content";
   const name = document.createElement("p");
   name.className = "asset-name";
-  name.textContent = isImage ? imageTitle(item) : item.name;
+  name.textContent = item.purpose === "audio-preview" ? t("audioPreviewName", item.name)
+    : isImage ? imageTitle(item) : item.name;
   name.title = name.textContent;
   const host = document.createElement("p");
   host.className = "asset-host";

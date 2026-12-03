@@ -766,7 +766,7 @@ class AppTest(unittest.TestCase):
         track = app.Track(url, "video", "mp4", "hls", (), ())
         with self.assertRaises(app.AppError) as error:
             app.copy_track(track, io.BytesIO(), app.MIB, app.time.monotonic() + 10)
-        self.assertEqual(error.exception.code, "stream_unsupported")
+        self.assertEqual(error.exception.code, "stream_encrypted")
 
     def test_quality_picker_preserves_highest_video_and_separate_audio(self):
         sources = [

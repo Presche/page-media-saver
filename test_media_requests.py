@@ -15,6 +15,47 @@ class MediaRequestTests(unittest.TestCase):
     request = test_app.AppTest.request
     wait_prepared = test_app.AppTest.wait_prepared
 
+    def test_download_response_names_and_content_types_survive_scan_and_prepare(self):
+        cases = [
+            ("files?id=42", "application/octet-stream",
+             "attachment; filename=download.zip; filename*=UTF-8''folder%2F%E6%8A%A5%E5%91%8A.zip",
+             "file", "报告.zip", "application/zip"),
+            ("a.zip", "application/x-zip-compressed", "", "file", "a.zip", "application/zip"),
+            ("hello.ogg", "application/ogg", "", "audio", "hello.ogg", "audio/ogg"),
+            ("film.ogv", "application/ogg", "", "video", "film.ogv", "video/ogg"),
+        ]
+        payload = b"test asset payload"
+        for path, mime, disposition, kind, name, expected_mime in cases:
+            def origin(conn):
+                extra = f"Content-Disposition: {disposition}\r\n" if disposition else ""
+                wire = (f"HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\n{extra}"
+                        f"Content-Length: {len(payload)}\r\n\r\n").encode("ascii")
+                conn.sock = test_app.MemorySocket(wire + payload)
+            with self.subTest(path=path), patch.object(app.OriginConnection, "connect", origin), \
+                 patch("providers.resolve", return_value={"items": []}):
+                with self.request("/api/collect", {"urls": ["https://example.test/" + path]}) as response:
+                    data = json.load(response)
+                self.assertEqual([(item["kind"], item["name"]) for item in data["items"]], [(kind, name)])
+                with self.request(f'/api/prepare/{data["scan"]}/0', {"format": 0}) as response:
+                    ticket = json.load(response)["ticket"]
+                ready = self.wait_prepared(ticket)
+                self.assertEqual(ready["name"], name)
+                with self.request(ready["url"]) as response:
+                    self.assertEqual(response.headers.get_content_type(), expected_mime)
+                    self.assertEqual(response.read(), payload)
+                with self.request(ticket, {}) as response:
+                    self.assertEqual(response.status, 200)
+
+    def test_html_attachment_is_not_reported_as_a_zip(self):
+        def origin(conn):
+            conn.sock = test_app.MemorySocket(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 16\r\n"
+                b"Content-Disposition: attachment; filename=document.zip\r\n\r\n<p>Try again</p>"
+            )
+        with patch.object(app.OriginConnection, "connect", origin), patch("providers.resolve", return_value={}):
+            with self.request("/api/collect", {"urls": ["https://example.test/download"]}) as response:
+                self.assertEqual(json.load(response)["items"], [])
+
     def test_gallery_download_uses_file_specific_representation_and_no_private_headers(self):
         page, image = "https://example.test/story", "https://example.test/image.png"
         headers = {"Referer": None, "accept": "image/png", "Origin": "https://example.test",

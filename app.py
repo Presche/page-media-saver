@@ -6,7 +6,7 @@ from collections import OrderedDict, deque
 from concurrent.futures import CancelledError, FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
-from email.utils import parsedate_to_datetime
+from email.utils import collapse_rfc2231_value, parsedate_to_datetime
 import errno
 from functools import lru_cache
 import hashlib
@@ -93,10 +93,13 @@ MEDIA_TYPES = {
     "application/pdf": ("file", "pdf"),
     "application/zip": ("file", "zip"),
 }
+MIME_ALIASES = {"application/x-zip-compressed": "application/zip", "audio/x-wav": "audio/wav",
+                "audio/wave": "audio/wav", "application/x-pdf": "application/pdf"}
 MIME_BY_EXTENSION = {ext: mime for mime, (_, ext) in MEDIA_TYPES.items()}
 MIME_BY_EXTENSION["jpeg"] = "image/jpeg"
 MIME_BY_EXTENSION["mp4"] = "video/mp4"
 MIME_BY_EXTENSION["webm"] = "video/webm"
+MIME_BY_EXTENSION["oga"] = "audio/ogg"
 STATIC = Path(__file__).with_name("static")
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -267,7 +270,8 @@ def fetch(url, supplied_headers=()):
 
 
 def content_type(response):
-    return response.headers.get_content_type() if "Content-Type" in response.headers else ""
+    mime = response.headers.get_content_type() if "Content-Type" in response.headers else ""
+    return MIME_ALIASES.get(mime, mime)
 
 
 def range_validator(response):
@@ -348,6 +352,7 @@ class MediaReader:
                 raise AppError("source_changed", 409, "content_type")
             return
         previous = self.headers.get_content_type()
+        previous = MIME_ALIASES.get(previous, previous)
         binary_alias = ((previous in generic and (current in MEDIA_TYPES or current in generic))
                         or (current in generic and previous in MEDIA_TYPES))
         if previous != current and not binary_alias:
@@ -503,16 +508,38 @@ def extension(url):
     return suffix if suffix in MIME_BY_EXTENSION else ""
 
 
-def media_mime(url, response, suffix="", kind=""):
+def attachment_filename(response):
+    headers = response.headers
+    value = headers.get("Content-Disposition", "")
+    if not value or len(value) > 4096 or headers.get_content_disposition() != "attachment":
+        return ""
+    plain = extended = ""
+    for key, name in headers.get_params(header="Content-Disposition", failobj=()):
+        if key.lower() != "filename":
+            continue
+        if isinstance(name, tuple):
+            try:
+                extended = collapse_rfc2231_value(name, errors="strict")
+            except (UnicodeError, LookupError):
+                continue
+        elif not plain:
+            plain = name
+    return (extended or plain).replace("\\", "/").rsplit("/", 1)[-1].strip(" .")
+
+
+def media_mime(url, response, suffix="", kind="", *, attachment=""):
     mime = content_type(response)
     if mime in MEDIA_TYPES:
         return mime
-    if mime == "text/plain" and (suffix or extension(url)) in {"vtt", "srt"}:
-        return MIME_BY_EXTENSION[suffix or extension(url)]
+    suffix = suffix or extension(url) or PurePosixPath(attachment).suffix[1:].lower()
+    if mime == "text/plain" and suffix in {"vtt", "srt"}:
+        return MIME_BY_EXTENSION[suffix]
+    if mime == "application/ogg" and suffix in {"oga", "ogg", "ogv", "opus"}:
+        return MIME_BY_EXTENSION[suffix]
     if mime in ("", "application/octet-stream", "binary/octet-stream"):
         if suffix == "webm" and kind == "audio":
             return "audio/webm"
-        return MIME_BY_EXTENSION.get(suffix or extension(url))
+        return MIME_BY_EXTENSION.get(suffix)
     return None
 
 
@@ -687,6 +714,9 @@ class PageMedia(HTMLParser):
         self.candidates = []
         self.covers = []
         self.media_elements_only = media_elements_only
+        location = urlsplit(page)
+        self.freesound_clip = (re.fullmatch(r"/people/[^/]+/sounds/(\d+)/?", location.path)
+                               if location.hostname in {"freesound.org", "www.freesound.org"} else None)
         self.demo_frame = False
         self.in_pre = False
         self.code_block = None
@@ -697,6 +727,11 @@ class PageMedia(HTMLParser):
         if self.media_elements_only and tag not in {"video", "audio", "source", "track"}:
             return
         attrs = {name: value or "" for name, value in attrs}
+        if self.freesound_clip:
+            # The anonymous player and share panel advertise the available encodes.
+            for key in ("data-mp3", "data-ogg", "data-static-file-url"):
+                if key in attrs:
+                    self.add(attrs[key], "audio")
         if tag == "pre":
             self.in_pre = True
         elif tag == "code" and self.in_pre and self.example_budget > 0 and len(self.media_examples) < 12:
@@ -761,7 +796,10 @@ class PageMedia(HTMLParser):
             value = attrs.get("content")
             if name in {"og:image", "og:image:url", "og:image:secure_url", "twitter:image"}:
                 self.add(value, "image")
-            elif name in {"og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"}:
+            elif name == "twitter:player:stream" and value:
+                stream_mime = MIME_BY_EXTENSION.get(extension(self.resolve(self.page, value)))
+                self.add(value, "audio" if stream_mime and MEDIA_TYPES[stream_mime][0] == "audio" else "video")
+            elif name in {"og:video", "og:video:url", "og:video:secure_url"}:
                 self.add(value, "video")
             elif name in {"og:audio", "og:audio:url", "og:audio:secure_url"}:
                 self.add(value, "audio")
@@ -769,7 +807,7 @@ class PageMedia(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "code" and self.code_block is not None:
             source = "".join(self.code_block).strip()
-            if re.match(r"<(?:video|audio)(?:\s|>)", source, re.I):
+            if re.match(r"<(?:video|audio|figure)(?:\s|>)", source, re.I):
                 self.media_examples.append(source)
             self.code_block = None
         elif tag == "pre":
@@ -814,6 +852,18 @@ class PageMedia(HTMLParser):
             url = self.resolve(base, raw.url)
             if not url or url == self.page or wikimedia_article(url):
                 continue
+            if self.freesound_clip and raw.kind == "audio":
+                parts = urlsplit(url)
+                clip_id = self.freesound_clip[1]
+                if parts.hostname in {"freesound.org", "www.freesound.org"} and re.fullmatch(
+                    rf"/people/[^/]+/sounds/{clip_id}/download/.+", parts.path
+                ):
+                    # This endpoint requires an account even when the recording is CC0.
+                    continue
+                if parts.hostname == "cdn.freesound.org" and re.fullmatch(
+                    rf"/previews/\d+/{clip_id}_\d+-(?:hq|lq)\.(?:mp3|ogg)", parts.path
+                ):
+                    raw = replace(raw, purpose="audio-preview")
             suffix = extension(url)
             mime = MIME_BY_EXTENSION.get(suffix)
             if mime and MEDIA_TYPES[mime][0] != raw.kind and not (suffix == "webm" and raw.kind == "audio"):
@@ -858,6 +908,9 @@ class PageMedia(HTMLParser):
                             break
                         items.setdefault(item.url, item)
         media = list(items.values())
+        if self.freesound_clip:
+            media.sort(key=lambda item: (item.purpose != "audio-preview",
+                                         not urlsplit(item.url).path.endswith(("-hq.mp3", "-hq.ogg"))))
         namespace, _, filename = wikimedia_article(self.page).partition(":")
         if namespace.lower() == "file" and filename:
             # File pages frequently list transcoded <source>s before their original download link.
@@ -870,6 +923,9 @@ class PageMedia(HTMLParser):
     @staticmethod
     def resolve(base, source):
         if not source.strip() or source.lstrip().startswith("#"):
+            return ""
+        # Some Open Graph tags concatenate the page origin and an absolute CDN URL.
+        if re.match(r"^https?://[^/?#]+https?://", source.strip(), re.I):
             return ""
         try:
             return normalize_url(urljoin(base, source.strip()))
@@ -894,10 +950,12 @@ def decode_html(data, response):
 
 def scan_page(url, *, check_cancelled=None):
     with fetch(url) as (final, response):
-        mime = media_mime(final, response)
+        attachment = attachment_filename(response)
+        mime = media_mime(final, response, attachment=attachment)
         if mime:
             kind, suffix = MEDIA_TYPES[mime]
-            return final, "", [Media(final, kind, suffix=suffix)], False
+            label = clean_filename(PurePosixPath(attachment).stem, suffix, kind) if attachment else ""
+            return final, "", [Media(final, kind, label=label, suffix=suffix)], False
         content = content_type(response)
         if content in MANIFEST_TYPES or urlsplit(final).path.lower().endswith((".m3u8", ".mpd")):
             return final, "", [], True
@@ -1650,14 +1708,18 @@ def load_hls_playlist(url, headers, depth=0, progress=None):
         copy_bounded(response, data, MIB // 2, progress=(lambda _: progress(0)) if progress else None)
     lines = [line.strip() for line in data.getvalue().decode("utf-8-sig", "replace").splitlines()
              if line.strip()]
-    if (
-        not lines or lines[0] != "#EXTM3U" or any(
-            line.startswith(("#EXT-X-SESSION-KEY:", "#EXT-X-BYTERANGE:", "#EXT-X-GAP"))
-            or line.startswith("#EXT-X-KEY:") and line.removeprefix("#EXT-X-KEY:") != "METHOD=NONE"
-            for line in lines
-        )
-    ):
+    if not lines or lines[0] != "#EXTM3U":
         raise AppError("stream_unsupported", 422)
+    for line in lines:
+        if line.startswith(("#EXT-X-KEY:", "#EXT-X-SESSION-KEY:")):
+            if line == "#EXT-X-KEY:METHOD=NONE":
+                continue
+            method = re.search(r"(?:^|,)METHOD=([A-Z0-9-]+)(?:,|$)", line.partition(":")[2])
+            if method and method[1] != "NONE":
+                raise AppError("stream_encrypted", 422)
+            raise AppError("stream_unsupported", 422)
+        if line.startswith(("#EXT-X-BYTERANGE:", "#EXT-X-GAP")):
+            raise AppError("stream_unsupported", 422)
     variants = []
     for tag, address in zip(lines, lines[1:]):
         if tag.startswith("#EXT-X-STREAM-INF:") and not address.startswith("#") and ",AUDIO=" not in tag:
@@ -2066,16 +2128,21 @@ def open_media_file(item, limit, preview, transfer, stream):
     with download_buffer(item, transfer) as file:
         with fetch_media(track.url if track else source, track.headers if track else item.headers,
                          deadline, progress, direct_track=bool(track)) as (final, response):
+            attachment = "" if track or preview else attachment_filename(response)
             if track:
                 mime = track_mime(final, response, track)
                 suffix = "jpg" if track.suffix == "jpeg" else track.suffix
             else:
-                mime = media_mime(final, response, "" if preview else item.suffix, item.kind)
+                mime = media_mime(final, response, "" if preview else item.suffix, item.kind, attachment=attachment)
                 if not mime or MEDIA_TYPES[mime][0] != ("image" if preview else item.kind):
                     raise AppError("unsupported_media", 422)
                 suffix = MEDIA_TYPES[mime][1]
-            name = (clean_filename(item.label, suffix, item.kind) if (track or item.purpose == "cover" or item.kind == "subtitle") and item.label
-                    else filename(item.url if track else final, suffix, item.kind))
+            if attachment:
+                name = clean_filename(PurePosixPath(attachment).stem, suffix, item.kind)
+            elif (track or item.purpose == "cover" or item.kind == "subtitle") and item.label:
+                name = clean_filename(item.label, suffix, item.kind)
+            else:
+                name = filename(item.url if track else final, suffix, item.kind)
             size = response.length
             if stream and size is not None:
                 if not size:

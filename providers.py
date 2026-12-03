@@ -105,7 +105,7 @@ def reported_issue(message):
         ("source_verification", ("confirm you're not a bot", "unusual traffic")),
         ("source_age_restricted", ("confirm your age", "age-restricted", "age restricted")),
         ("source_login_required", ("this video is private", "private video", "members-only",
-                                   "only available to members", "login required")),
+                                   "only available to members", "login required", "only works when logged-in")),
         ("source_region_restricted", ("not available in your country", "not available in your region",
                                       "geo-restricted")),
         ("source_unavailable", ("video unavailable", "this video has been removed",

@@ -51,13 +51,16 @@ test("filtering keeps observed outcomes separate by media type, version and lang
   const allRows = body.rows.length;
   filters[1].click();
   const passed = body.rows.filter(r => !r.hidden);
-  assert.deepEqual(passed.map(r => r.children[0].textContent), ["Instagram", "X", "Wikimedia Commons", "MDN", "MDN"]);
+  const platforms = new Set(passed.map(row => row.children[0].textContent));
+  for (const name of ["Instagram", "X", "Wikimedia Commons", "MDN", "Apple Developer", "Freesound", "GitHub", "Blender", "YouTube"]) {
+    assert.ok(platforms.has(name), name);
+  }
   for (const row of passed) {
     assert.equal(row.dataset.result, "verified");
     const meta = row.children[0].children[0].children;
     assert.equal(meta.length, 2);
     assert.equal(meta[1].lang, "en");
-    assert.match(meta[1].textContent, /(Image|Video|Direct video|Video page) · v0\.5/);
+    assert.match(meta[1].textContent, /^(Image|Video|Gallery|Direct video|Video page|Audio|Captions|File|Video stream) · v0\.5$/);
   }
   assert.equal(filters[1]["aria-pressed"], "true");
   filters[2].click();

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 KINDS = {"video": "视频", "audio": "音频", "image": "图片"}
 REASONS = {
+    "stream_encrypted": "来源对这个分段流使用了加密，无法保存此版本。",
     "source_timeout": "连接来源网站超时", "proxy_failed": "服务的代理连接失败",
     "proxy_dns_failed": "通过代理解析域名失败", "dns_failed": "无法解析来源域名",
     "reserved_dns_address": "DNS 返回了 Fake-IP，请启动本机 HTTP 代理后用自动模式重启下载器",
