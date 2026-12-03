@@ -1,4 +1,4 @@
-/* Files in this panel stay in the browser. Remote image exports use the same codec helpers. */
+/* Local files stay in the browser. Web videos can use the downloader's FFmpeg encoder. */
 (() => {
   "use strict";
   const byId = id => document.getElementById("device-" + id);
@@ -29,7 +29,7 @@
     return node;
   }
 
-  function configure(file, kind, url, prepared, item) {
+  function configure(file, kind, {url, prepared, item, serviceVideo = false} = {}) {
     dispose();
     panel.replaceChildren();
     byId("status").textContent = "";
@@ -39,7 +39,8 @@
       byId("status").textContent = text("请选择图片、视频或音频文件。", "Choose an image, video or audio file.");
       return;
     }
-    const job = {file, kind, item: item || {kind, name:file.name, platform:"local"}, url: url || URL.createObjectURL(file), prepared, controller: new AbortController()};
+    const job = {file, kind, item: item || {kind, name:file.name, platform:"local"},
+      url: url || URL.createObjectURL(file), prepared, controller: new AbortController()};
     if (prepared) {
       job.keepAlive = setInterval(() => fetch(prepared.ticket, {signal: job.controller.signal}).catch(() => {}), 60000);
     }
@@ -68,8 +69,14 @@
       }
       start.value = "0";
       const mode = document.createElement("select");
-      if (kind === "video" && window.MediaRecorder) mode.add(new Option(text("视频和原声", "Video and audio"), "video"));
-      mode.add(new Option(text("仅音频（WAV）", "Audio only (WAV)"), "audio"));
+      const browserAudio = window.AudioContext || window.webkitAudioContext;
+      if (serviceVideo) {
+        mode.add(new Option(text("视频和原声（FFmpeg）", "Video and audio (FFmpeg)"), "ffmpeg"));
+      }
+      if (kind === "video" && window.MediaRecorder && browserAudio) {
+        mode.add(new Option(text("视频和原声（浏览器编码）", "Video and audio (browser encoding)"), "video"));
+      }
+      if (browserAudio) mode.add(new Option(text("仅音频（WAV）", "Audio only (WAV)"), "audio"));
       Object.assign(job, {start, end, mode});
       const range = document.createElement("div");
       range.className = "device-range";
@@ -78,16 +85,26 @@
       panel.append(player, range);
       player.onloadedmetadata = player.ondurationchange = () => {
         if (current !== job) return;
-        if (!Number.isFinite(player.duration) || player.duration <= 0 ||
-            !(window.AudioContext || window.webkitAudioContext)) {
+        if (!Number.isFinite(player.duration) || player.duration <= 0 || !mode.options.length) {
           byId("status").textContent = text("当前浏览器支持预览，无法在设备上导出此文件。", "Preview only. This browser cannot export this file locally.");
           return;
         }
         if (!end.value || Number(end.value) > player.duration) end.value = String(Math.min(15, player.duration));
         end.max = start.max = String(player.duration);
         save.disabled = false;
-        byId("status").textContent = text("片段最长 5 分钟。视频按播放速度录制，音频可导出 WAV。", "Clips can be up to five minutes. Video is recorded in real time. Audio exports as WAV.");
+        showExportMode();
       };
+      function showExportMode() {
+        if (current !== job || save.disabled) return;
+        const detail = kind === "video" ? player.videoWidth + " × " + player.videoHeight + " · " : "";
+        const hint = mode.value === "ffmpeg"
+          ? text("视频由运行下载器的电脑编码。片段最长 5 分钟。", "The downloader's computer encodes video. Clips can be up to five minutes.")
+          : mode.value === "video"
+            ? text("视频按播放速度进行高码率编码。请保持页面在前台。", "Video encodes at a higher bitrate in real time. Keep this tab in the foreground.")
+            : text("音频导出为 WAV，选段最长 5 分钟。", "Audio exports as WAV. Clips can be up to five minutes.");
+        byId("status").textContent = detail + hint;
+      }
+      mode.addEventListener("change", showExportMode);
       player.onerror = () => { if (current === job) byId("status").textContent = text("浏览器无法播放这个文件格式。", "The browser cannot play this format."); };
       player.src = job.url;
     }
@@ -149,12 +166,18 @@
     } finally { await context.close().catch(() => {}); }
   }
 
-  async function record(job) {
-    const player = job.player, audioOnly = job.mode.value === "audio";
+  async function exportRange(job) {
+    const player = job.player;
     const start = Number(job.start.value), end = Number(job.end.value);
     if (!job.start.value || !job.end.value || !(start >= 0 && end > start && end <= player.duration && end - start <= 300))
       throw new Error(text("请选择原文件内不超过 5 分钟的有效范围。", "Select a valid range of up to five minutes."));
-    if (audioOnly) return extractWav(job, start, end);
+    if (job.mode.value === "audio") return extractWav(job, start, end);
+    if (job.mode.value === "ffmpeg") {
+      player.pause();
+      byId("status").textContent = text("正在用 FFmpeg 编码视频…", "Encoding video with FFmpeg…");
+      return requestClipExport(job.prepared, {startMs: Math.round(start * 1000), endMs: Math.round(end * 1000)},
+        "video", job.controller.signal);
+    }
     const types = ["video/mp4", "video/webm;codecs=vp8,opus", "video/webm"];
     const mime = types.find(type => MediaRecorder.isTypeSupported(type));
     if (!mime) throw new Error(text("此浏览器缺少对应的编码器。", "This browser lacks a suitable encoder."));
@@ -172,17 +195,15 @@
     const tracks = [], dest = job.audioContext.createMediaStreamDestination();
     job.source.connect(dest);
     tracks.push(...dest.stream.getAudioTracks());
-    let drawing, stopTimer;
+    let drawing, videoFrame, stopTimer;
     try {
-      let draw;
-      if (!audioOnly) {
-        const canvas = document.createElement("canvas");
-        if (typeof canvas.captureStream !== "function") throw new Error(text("当前浏览器只支持本地音频导出。","This browser only supports local audio export."));
-        canvas.width = player.videoWidth; canvas.height = player.videoHeight;
-        const ctx = canvas.getContext("2d", {alpha:false});
-        draw = () => ctx.drawImage(player, 0, 0);
-        tracks.push(...canvas.captureStream(30).getVideoTracks());
-      }
+      const canvas = document.createElement("canvas");
+      if (typeof canvas.captureStream !== "function") throw new Error(text("当前浏览器只支持本地音频导出。","This browser only supports local audio export."));
+      canvas.width = player.videoWidth;
+      canvas.height = player.videoHeight;
+      const ctx = canvas.getContext("2d", {alpha:false});
+      const draw = () => ctx.drawImage(player, 0, 0);
+      tracks.push(...canvas.captureStream().getVideoTracks());
       player.currentTime = start;
       if (player.seeking) await new Promise((resolve, reject) => {
         const cleanup = () => {clearTimeout(timer); player.removeEventListener("seeked", ready); signal.removeEventListener("abort", cancel);};
@@ -193,8 +214,18 @@
         signal.addEventListener("abort", cancel, {once:true});
       });
       signal.throwIfAborted();
-      if (draw) {draw(); drawing = setInterval(draw, 1000 / 30);}
-      const recorder = new MediaRecorder(new MediaStream(tracks), {mimeType:mime});
+      draw();
+      if (typeof player.requestVideoFrameCallback === "function") {
+        const drawFrame = () => {
+          draw();
+          videoFrame = player.requestVideoFrameCallback(drawFrame);
+        };
+        videoFrame = player.requestVideoFrameCallback(drawFrame);
+      } else {
+        drawing = setInterval(draw, 1000 / 30);
+      }
+      const videoBitsPerSecond = Math.min(50_000_000, Math.max(2_000_000, Math.round(canvas.width * canvas.height * 4.8)));
+      const recorder = new MediaRecorder(new MediaStream(tracks), {mimeType:mime, videoBitsPerSecond, audioBitsPerSecond:192_000});
       const result = await new Promise((resolve, reject) => {
         const chunks = [];
         let bytes = 0, failure;
@@ -229,6 +260,7 @@
       return {blob: result, name: job.file.name.replace(/\.[^.]+$/, "") + "_" + start + "-" + end + "s." + ext};
     } finally {
       clearInterval(drawing); clearInterval(stopTimer);
+      if (videoFrame !== undefined) player.cancelVideoFrameCallback?.(videoFrame);
       player.pause(); player.playbackRate = rate; job.source.disconnect(dest);
       for (const track of tracks) track.stop();
     }
@@ -245,7 +277,7 @@
     try {
       const {blob, name} = job.kind === "image" ?
         {blob: await window.ImageTools.convert(job.file, selectedFormat, job.controller.signal), name: window.ImageTools.filename(job.file.name, selectedFormat)}
-        : await record(job);
+        : await exportRange(job);
       if (current !== job) return;
       if (job.output) URL.revokeObjectURL(job.output);
       job.output = URL.createObjectURL(blob);
@@ -262,7 +294,7 @@
       }
     }
   });
-  window.DeviceTools = {async open(item, sourceUrl) {
+  window.DeviceTools = {async open(item, sourceUrl, clipEncoder = false) {
     dispose();
     closeClip();
     closeAudioPreview();
@@ -276,7 +308,8 @@
     try {
       const prepared = await prepareDownload(sourceUrl, pending.controller.signal, () => {});
       if (current !== pending) { prepared.release(); return; }
-      configure({name:prepared.name}, item.kind, prepared.url + "?inline=1", prepared, item);
+      configure({name:prepared.name}, item.kind, {url: prepared.url + "?inline=1", prepared, item,
+        serviceVideo: item.kind === "video" && clipEncoder});
     } catch (error) {
       if (current === pending) showError(byId("status"), error);
     }

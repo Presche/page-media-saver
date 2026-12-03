@@ -178,7 +178,7 @@ def extraction_issue(error, provider):
         return {"error": "source_connection_failed", "detail": provider}
     message = " ".join(messages)
     category = reported_issue(message)
-    if category:
+    if category and category != "source_no_formats":
         return {"error": category, "detail": provider}
     if status is None:
         match = re.search(r"\bHTTP(?: Error| status)? ([45]\d{2})\b", message, re.IGNORECASE)
@@ -188,6 +188,8 @@ def extraction_issue(error, provider):
         if retry_after is not None:
             result["retryAfter"] = retry_after
         return result
+    if category:
+        return {"error": category, "detail": provider}
     return {"error": "provider_failed", "detail": f"{provider} · {leaf_name[:40]}"}
 
 
@@ -681,6 +683,20 @@ def inspect_link(url, *, generic=False, format_ids=()):
         except Exception as error:
             output["issues"].append(extraction_issue(error, name))
         output["matched"] |= state["matched"]
+    if not output["items"] and output["matched"]:
+        issues = output["issues"]
+        access_errors = {"upstream_status", "source_login_required", "source_verification",
+                         "source_region_restricted", "source_age_restricted", "source_unavailable"}
+        access_failed = any(issue["error"] in access_errors for issue in issues)
+        # Two readers of one post can report an access failure and an empty format list.
+        # Only report an empty list as a diagnosis when the source gave no access error.
+        distinct = []
+        for issue in issues:
+            if access_failed and issue["error"] == "source_no_formats":
+                continue
+            if issue not in distinct:
+                distinct.append(issue)
+        output["issues"] = distinct
     # Prefer the video format selected from the full source quality list.
     output["items"].sort(key=lambda item: bool(item.get("tracks")), reverse=True)
     return output

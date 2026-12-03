@@ -39,6 +39,132 @@ function setup() {
   return js;
 }
 
+function setupDevicePanel() {
+  const ui = setup();
+  ui.document.documentElement = {lang: "en"};
+  ui.Blob = Blob;
+  ui.Option = class {
+    constructor(label, value) { this.textContent = label; this.value = value; }
+  };
+  const create = ui.document.createElement;
+  ui.document.createElement = tag => {
+    const node = create(tag);
+    if (tag === "select") {
+      node.options = node.children;
+      node.add = option => {
+        if (!node.options.length) node.value = option.value;
+        node.options.push(option);
+      };
+    }
+    return node;
+  };
+  vm.runInContext(readFileSync(join(__dirname, "static", "device-tools.js"), "utf8"), ui);
+  const el = id => ui.document.getElementById("device-" + id);
+  function videoControls() {
+    const [, player, range, link] = el("preview").children;
+    Object.assign(player, {duration: 20, videoWidth: 2560, videoHeight: 1440});
+    player.onloadedmetadata();
+    const [start, end, mode] = range.children.map(label => label.children[1]);
+    start.value = "3";
+    end.value = "12";
+    return {player, mode, link};
+  }
+  return {ui, el, videoControls};
+}
+
+test("web video in the device panel defaults to the FFmpeg export of the already prepared quality", async () => {
+  const {ui, el, videoControls} = setupDevicePanel();
+  const prepared = {ticket: "/api/prepared/hq", name: "film.webm", url: "/api/download/hq/film.webm", release() {}};
+  ui.prepareDownload = async path => {
+    assert.equal(path, "/api/file/scan/7?format=3");
+    return prepared;
+  };
+  const requests = [];
+  ui.request = async (path, payload, signal) => {
+    requests.push({path, ...payload});
+    assert.equal(signal.aborted, false);
+    return new Response("encoded video", {headers: {"Content-Disposition": 'attachment; filename="film_3.000-12.000s.mp4"'}});
+  };
+  try {
+    await ui.window.DeviceTools.open({kind: "video", name: "Film"}, "/api/file/scan/7?format=3", true);
+    const {mode, link} = videoControls();
+    assert.equal(mode.value, "ffmpeg");
+    assert.match(el("status").textContent, /2560 × 1440.*encodes video/);
+    await el("save").click();
+    assert.deepEqual(requests, [{path: "/api/clip/hq", startMs: 3000, endMs: 12000, mode: "video"}]);
+    assert.equal(link.download, "film_3.000-12.000s.mp4");
+    assert.equal(await resolveObjectURL(link.href).text(), "encoded video");
+  } finally {
+    ui.window.events.pagehide();
+  }
+});
+
+test("browser export follows video frames, keeps dimensions and requests a suitable bitrate without uploading a local file", async () => {
+  const {ui, el, videoControls} = setupDevicePanel();
+  const track = {stop() {}};
+  const create = ui.document.createElement;
+  let canvas, clock = 0, frame, cancelledFrame, recorderOptions;
+  const intervals = new Set();
+  Object.assign(ui, {
+    performance: {now: () => clock},
+    setInterval(callback) { intervals.add(callback); return callback; },
+    clearInterval(callback) { intervals.delete(callback); },
+    fetch() { assert.fail("Local export must not fetch"); },
+    MediaStream: class {},
+    MediaRecorder: class {
+      static isTypeSupported() { return true; }
+      constructor(_stream, options) { recorderOptions = options; }
+      start() { this.state = "recording"; }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable({data: new Blob(["browser video"])});
+        this.onstop();
+      }
+    }
+  });
+  ui.window.MediaRecorder = ui.MediaRecorder;
+  ui.window.AudioContext = class {
+    close() { return Promise.resolve(); }
+    resume() { return Promise.resolve(); }
+    createMediaElementSource() { return {connect() {}, disconnect() {}}; }
+    createMediaStreamDestination() { return {stream: {getAudioTracks: () => [track]}}; }
+  };
+  ui.document.createElement = tag => {
+    const node = create(tag);
+    if (tag === "canvas") {
+      canvas = node;
+      canvas.getContext = () => ({drawImage() {}});
+      canvas.captureStream = (...args) => {
+        assert.deepEqual(args, []);
+        return {getVideoTracks: () => [track]};
+      };
+    }
+    return node;
+  };
+  const file = new Blob(["source"], {type: "video/webm"});
+  file.name = "source.webm";
+  el("file").files = [file];
+  el("file").events.change();
+  const {player, mode, link} = videoControls();
+  player.requestVideoFrameCallback = callback => { frame = callback; return 12; };
+  player.cancelVideoFrameCallback = id => { cancelledFrame = id; };
+  assert.equal(mode.value, "video");
+  const exporting = el("save").click();
+  await new Promise(setImmediate);
+  assert.equal(typeof frame, "function");
+  frame();
+  assert.deepEqual([canvas.width, canvas.height], [2560, 1440]);
+  assert.ok(recorderOptions.videoBitsPerSecond > 15_000_000);
+  assert.equal(recorderOptions.audioBitsPerSecond, 192_000);
+  clock = 9001;
+  player.currentTime = 12;
+  for (const callback of intervals) callback();
+  await exporting;
+  assert.equal(cancelledFrame, 12);
+  assert.equal(await resolveObjectURL(link.href).text(), "browser video");
+  ui.window.events.pagehide();
+});
+
 test("labels distinguish language, codec, channels, bitrate and compression; only extraction needs FFmpeg", () => {
   const ui = setup();
   vm.runInContext("language = 'en'", ui);

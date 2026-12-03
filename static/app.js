@@ -14,6 +14,7 @@ const strings = {
     clipStage: "导出片段",
     serviceStatus: code => `下载器服务返回 HTTP ${code}。请确认服务仍在运行，再重新查找素材。`,
     sourceCheckPage: "打开来源页，确认这条素材目前可公开访问。",
+    sourceAuthenticate: "来源要求身份验证。若只有登录后才能打开，请换用可公开访问的链接。",
     sourceCheckFile: "打开来源页，查看是否提供可下载的公开文件。",
     sourceNewLink: "请从当前来源页复制最新的素材链接。",
     sourceWait: "请稍后再试。",
@@ -217,6 +218,7 @@ const strings = {
     clipStage: "Export clip",
     serviceStatus: code => `The download service returned HTTP ${code}. Check that the service is running, then scan again.`,
     sourceCheckPage: "Open the source page and check that the item is publicly accessible.",
+    sourceAuthenticate: "The site requires authentication. If the link only opens after sign-in, use a publicly accessible link.",
     sourceCheckFile: "Open the source page and check for an available public download.",
     sourceNewLink: "Copy a current media link from the source page.",
     sourceWait: "Try again later.",
@@ -453,7 +455,8 @@ function messageText(key, args, stage) {
   let hint;
   if (key === "upstream_status") {
     const code = Number(args[0]);
-    if (code === 401 || code === 403) hint = stage === "collectStage" ? "sourceCheckPage" : "sourceCheckFile";
+    if (code === 401) hint = "sourceAuthenticate";
+    else if (code === 403) hint = stage === "collectStage" ? "sourceCheckPage" : "sourceCheckFile";
     else if (code === 404 || code === 410) hint = "sourceNewLink";
     else if (code === 429 || code >= 500) hint = "sourceWait";
   }
@@ -1018,15 +1021,13 @@ async function exportClip(mode) {
   element("clip-result").hidden = true;
   status(message, "exportingClip");
   try {
-    const response = await request(session.prepared.ticket.replace("/api/prepared/", "/api/clip/"),
-      { ...range, mode }, session.controller.signal);
-    const blob = await response.blob();
+    const {blob, name} = await requestClipExport(session.prepared, range, mode, session.controller.signal);
     if (clipSession !== session) return;
     if (session.objectUrl) URL.revokeObjectURL(session.objectUrl);
     session.objectUrl = URL.createObjectURL(blob);
     const link = element("clip-result");
     link.href = session.objectUrl;
-    link.download = exportPath({item: session.item, rules: exportSettings(), ordinal: 1}, responseFilename(response)).name;
+    link.download = exportPath({item: session.item, rules: exportSettings(), ordinal: 1}, name).name;
     link.hidden = false;
     link.click();
     status(message, "clipDone");
@@ -1038,6 +1039,11 @@ async function exportClip(mode) {
       element("clip-audio").disabled = session.noAudio;
     }
   }
+}
+
+async function requestClipExport(prepared, range, mode, signal) {
+  const response = await request(prepared.ticket.replace("/api/prepared/", "/api/clip/"), { ...range, mode }, signal);
+  return {blob: await response.blob(), name: responseFilename(response)};
 }
 
 element("clip-preview").addEventListener("click", async () => {
@@ -1197,7 +1203,8 @@ function mediaCard(item) {
     device = document.createElement("button");
     device.className = "quiet"; device.type = "button";
     device.textContent = language === "zh" ? "在此设备处理" : "Process on device";
-    device.addEventListener("click", () => window.DeviceTools.open(item, fileUrl(item, formatIndex(item))));
+    device.addEventListener("click", () => window.DeviceTools.open(item, fileUrl(item, formatIndex(item)),
+      Boolean(results.ffmpeg && results.clipExport)));
     footer.append(device);
   }
   const listen = item.kind === "audio" ? audioPreviewButton(item, content) : null;

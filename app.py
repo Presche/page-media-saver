@@ -2163,7 +2163,7 @@ def render_clip(job, start, end, mode):
                "-map_metadata", "-1", "-map_chapters", "-1"]
         if mode == "video":
             cmd.extend(["-map", "0:v:0", "-map", "0:a:0?", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-threads:v", "2"])
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "17", "-threads:v", "2"])
         else:
             cmd.extend(["-map", "0:a:0", "-vn"])
         cmd.extend(["-c:a", "aac", "-b:a", "192k", "-metadata", "comment=" + comment, "-movflags", "+faststart",

@@ -15,7 +15,7 @@ Windows 首次使用，在解压后的 `page-media-saver` 目录运行 `python -
 
 - **字幕**　识别网页播放器的字幕轨，以及视频提取器提供的 VTT、SRT 直链。结果显示语言和自动字幕标记，可单独下载或与视频放入同一批。站点、视频和语言决定实际可用字幕。
 - **图片**　按最小宽度、高度筛选，可查看大图，保留原格式或在浏览器转换为 PNG、JPEG、WebP。没有尺寸记录时会尝试加载原图测量。图片转换输出单帧，JPEG 透明区域填白。单图转换限 64 MiB、4000 万像素。
-- **设备处理**　选入本地文件即可转换图片、播放音视频，或在支持录制的浏览器上按时间导出片段。本地文件留在浏览器。网页音视频卡片上的「在此设备处理」会先从服务准备选中轨道，然后由当前浏览器编码。设备端视频录制要求页面保持前台，以播放速度导出 MP4 或 WebM，取决于浏览器编码器。设备端仅音频导出按所选区间写入 WAV，输入上限为 64 MiB、15 分钟，选段最长 5 分钟。需要精确剪辑并嵌入来源和时间点时可使用视频卡片的「截取片段」。
+- **设备处理**　选入本机文件可转换图片、播放音视频或导出片段，文件留在浏览器。浏览器视频编码按分辨率提高目标码率，支持时跟随源视频帧，导出时请保持页面在前台。网页视频在「在此设备处理」中准备好所选画质后，默认由运行下载器的电脑用 FFmpeg 编码 MP4，也可选择浏览器编码。仅音频导出为 WAV，输入上限为 64 MiB、15 分钟，选段最长 5 分钟。
 - **规则命名**　例如 `{date}_{site}_{index}_{name}`。可使用名称、来源、日期、类型和批内序号。扩展名随实际输出格式自动添加。保存到文件夹或 ZIP 可按类型、来源或日期创建子目录。普通下载由浏览器选择保存位置。
 
 把链接或一段分享文字粘进网页。一次可查找 8 条链接，从同一批结果筛选图片、视频、音频和文件。每个视频显示一张卡片，可选画质后直接下载。勾选多项后，可以逐个下载、保存到所选文件夹，或打包 ZIP。保存到文件夹需要支持目录访问的浏览器，例如电脑上的 Chrome 或 Edge，通过本机地址或 HTTPS 使用。
@@ -24,7 +24,7 @@ Windows 首次使用，在解压后的 `page-media-saver` 目录运行 `python -
 
 在「音频」里选择音轨，点击「试听」或「下载」。来源提供多条音轨时，可按实际可用的语言、格式和码率选择。来源只有音画合一的版本、且解析器能确认支持的音频编码时，会提供「无损提取」，由本机 FFmpeg 拷贝音轨。
 
-在视频卡片点击「截取片段」，可以播放所选画质的视频，分别在起点和终点点「取当前时间」，也可以手填时间，例如 `1:12.500`。点「播放选段」可以先检查这段内容。点击「导出 MP4」保存视频，或「只导出音频」保存 M4A。导出文件名带起止时间，媒体备注中记录来源和时间范围。剪辑由运行服务的电脑用 FFmpeg 完成，会重新编码。首次预览需要准备所选画质的完整文件，每段最长 5 分钟，导出文件上限 128 MiB。
+在视频卡片点击「截取片段」，可以播放所选画质的视频，分别在起点和终点点「取当前时间」，也可以手填时间，例如 `1:12.500`。点「播放选段」可以先检查这段内容。点击「导出 MP4」保存视频，或「只导出音频」保存 M4A。导出文件名带起止时间，媒体备注中记录来源和时间范围。FFmpeg 以高质量 H.264 编码，保留所选画质的分辨率，遇到奇数像素边长时补齐一个像素。首次预览需要准备所选画质的完整文件，每段最长 5 分钟，导出文件上限 128 MiB。
 
 保存到文件夹时，最多同时处理三个文件。哪个先写完，哪个就先出现在所选文件夹里。每个文件单独显示下载、音画合并、写入和完成状态。一项失败后，其他项会继续。「只重试失败项」沿用原画质和所选文件夹。可以在保存时浏览、改选素材或查找新链接，取消时已经保存的文件会保留。
 
@@ -108,6 +108,6 @@ The workspace combines web imports and on-device processing. Filter images by mi
 
 Select Images and click a thumbnail to view it in the results, browse the gallery, or download the original. Available video covers appear here as well. Select Audio to preview or save a track in its source format. When only a combined video is available and its audio codec is supported, FFmpeg can extract the audio without re-encoding.
 
-Choose **Clip** on a video card to preview the selected quality, mark the start and end, and export an MP4 video or M4A audio clip. FFmpeg prepares the complete source before clipping. Exports are re-encoded, carry the source and time range in their metadata, and are limited to five minutes and 128 MiB per clip.
+Choose **Clip** on a video card to preview the selected quality, mark the start and end, and export an MP4 video or M4A audio clip. The web-video editor defaults to high-quality FFmpeg encoding when available. Exports carry the source and time range in their metadata and are limited to five minutes and 128 MiB per clip.
 
 Install the dependencies with `python -m pip install -r requirements.txt` and run `python app.py --lan`. Open [http://127.0.0.1:8765](http://127.0.0.1:8765) locally or the host computer's Wi-Fi address on mobile. Docker includes FFmpeg for lossless stream merging and Node for sites that need a JavaScript runtime. The HTTPS origin option supports the same browser workflow across networks.
