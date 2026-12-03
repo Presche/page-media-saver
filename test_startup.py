@@ -2,20 +2,88 @@
 import contextlib
 import http.client
 import io
+import json
 import os
 from pathlib import Path
 import re
 import socket
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
 import app
+import launch_windows
 import public_network as network
 
 
 class StartupTests(unittest.TestCase):
+    def test_launcher_recovers_even_a_port_chosen_by_the_os(self):
+        with TemporaryDirectory() as folder, patch("app.LAUNCH_PORT", Path(folder) / "workspace-port"):
+            app.remember_workspace_port(8766, 35901)
+            self.assertEqual(app.workspace_ports(8766), (35901, 8766, 8767, 8768, 8769))
+            self.assertEqual(app.workspace_ports(65535), (65535,))
+            app.LAUNCH_PORT.write_text("invalid file")
+            self.assertEqual(app.workspace_ports(8766), (8766, 8767, 8768, 8769))
+
+    def test_missing_dependencies_are_installed_in_the_project_environment(self):
+        with TemporaryDirectory() as folder, patch("launch_windows.ROOT", Path(folder)):
+            executable = Path(folder) / ".venv" / "Scripts/python.exe"
+            executable.parent.mkdir(parents=True)
+            executable.touch()
+            with patch("launch_windows.ready", side_effect=[False, False, True]), \
+                 patch("launch_windows.check_python", return_value=True), \
+                 patch("launch_windows.subprocess.run", return_value=MagicMock(returncode=0)) as pip, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(launch_windows.project_runner(), executable)
+            command = pip.call_args.args[0]
+            self.assertEqual(command[:4], [str(executable), "-m", "pip", "install"])
+            self.assertEqual(command[-1], str(Path(folder) / "requirements.txt"))
+
+    def test_connection_status_and_reuse_follow_the_actual_listener(self):
+        with app.MediaServer(("127.0.0.1", 0), False) as occupied:
+            self.assertIsNone(app.bind_workspace("127.0.0.1", (occupied.server_port,), False, "", ""))
+            server = app.bind_workspace("127.0.0.1", (occupied.server_port, 0), True, "", "")
+            self.assertIsNotNone(server)
+            self.assertNotEqual(occupied.server_port, server.server_port)
+        with server:
+            worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            worker.start()
+            port = server.server_port
+            def read(path, host="127.0.0.1"):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    conn.request("GET", path, headers={"Host": f"{host}:{port}"})
+                    response = conn.getresponse()
+                    return response.status, json.loads(response.read())
+                finally:
+                    conn.close()
+            try:
+                checks = {"extractors": {"yt-dlp": "1", "gallery-dl": None}, "runtimes": {"node": None, "deno": None},
+                          "ffmpeg": None, "captionLanguages": ["nl"]}
+                proxy = network.LocalProxy(7689)
+                with patch("app.configured_proxy", return_value=proxy), patch("app.proxy_status", return_value="unreachable"), \
+                     patch("app.workspace_dependencies", return_value=checks), \
+                     patch("app.lan_ipv4_addresses", return_value=["192.168.1.7"]), patch("app.wifi_qr", return_value=("01",)):
+                    identity = app.workspace_identity(True, "", proxy)
+                    self.assertEqual(app.existing_workspace((port,), identity), port)
+                    self.assertIsNone(app.existing_workspace((port,), {**identity, "version": "0.6"}))
+                    status, desktop = read("/api/connection")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(desktop["access"], "computer")
+                    self.assertEqual(desktop["proxy"], "unreachable")
+                    self.assertEqual(desktop["phoneLinks"], [{"url": f"http://192.168.1.7:{port}/", "qr": ["01"]}])
+                    self.assertIsNone(desktop["ffmpeg"])
+                    self.assertEqual(desktop["captionLanguages"], ["nl"])
+                    status, phone = read("/api/connection", "192.168.1.7")
+                    self.assertEqual((status, phone["access"], phone["phoneLinks"]), (200, "lan", []))
+                    self.assertEqual(read("/api/instance", "192.168.1.7")[0], 404)
+            finally:
+                server.shutdown()
+                worker.join(timeout=5)
+
     def test_addresses_are_suitable_for_lan_mode(self):
         route = MagicMock()
         route.return_value.__enter__.return_value.getsockname.return_value = ("192.168.1.7", 40000)

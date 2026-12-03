@@ -39,7 +39,7 @@ from public_network import (AddressBlocked, PROXY_ENV, ProxyError, configured_pr
                             is_public_ip, parse_proxy, recover_fake_ip_proxy)
 
 
-APP_VERSION = "0.6"
+APP_VERSION = "0.7"
 MIB = 1024 * 1024
 LOCAL_CAPTION_LIMIT = 2 * MIB
 JSON_BODY_LIMIT = 96 * 1024
@@ -107,6 +107,8 @@ MIME_BY_EXTENSION["mp4"] = "video/mp4"
 MIME_BY_EXTENSION["webm"] = "video/webm"
 MIME_BY_EXTENSION["oga"] = "audio/ogg"
 STATIC = Path(__file__).with_name("static")
+WORKSPACE_ID = hashlib.sha256(os.fsencode(os.path.normcase(str(STATIC.resolve().parent)))).hexdigest()
+LAUNCH_PORT = STATIC.parent / ".workspace-port"
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/compatibility": ("compatibility.html", "text/html; charset=utf-8"),
@@ -114,7 +116,7 @@ STATIC_FILES = {
     "/caption-tools.js": ("caption-tools.js", "text/javascript; charset=utf-8"),
     "/clip-captions.js": ("clip-captions.js", "text/javascript; charset=utf-8"),
     **{"/" + name: (name, "text/javascript; charset=utf-8")
-       for name in ("image-tools.js", "export-rules.js", "device-tools.js", "compatibility.js")},
+       for name in ("image-tools.js", "export-rules.js", "device-tools.js", "compatibility.js", "connection.js")},
     "/app.css": ("app.css", "text/css; charset=utf-8"),
 }
 TLS = ssl.create_default_context()
@@ -3072,6 +3074,7 @@ class MediaServer(ThreadingHTTPServer):
         self.collections = threading.BoundedSemaphore(2)
         self.public_origin = public_origin
         self.public_host = urlsplit(public_origin).netloc
+        self.connection_lock = threading.Lock()
         self.authorization = "Basic " + b64encode(f"media:{password}".encode("utf-8")).decode("ascii")
 
     def service_actions(self):
@@ -3135,6 +3138,10 @@ class MediaHandler(BaseHTTPRequestHandler):
                 pass
         return False
 
+    def from_workspace_computer(self):
+        return (not self.is_public() and self.client_address[0] == "127.0.0.1"
+                and self.headers.get("Host", "").rpartition(":")[0] in {"127.0.0.1", "localhost"})
+
     def do_GET(self):
         self.run_request(self.get)
 
@@ -3165,6 +3172,14 @@ class MediaHandler(BaseHTTPRequestHandler):
     def get(self):
         target = urlsplit(self.path)
         path = target.path
+        if path == "/api/instance":
+            if not self.from_workspace_computer():
+                raise AppError("not_found", 404)
+            self.json_response(workspace_identity(self.server.lan, self.server.public_origin, configured_proxy()))
+            return
+        if path == "/api/connection":
+            self.connection_status()
+            return
         if path.startswith("/api/download/"):
             self.prepared_file()
             return
@@ -3214,6 +3229,22 @@ class MediaHandler(BaseHTTPRequestHandler):
                     self.send_file(item, limit, preview, transfer)
                 return
         self.send_file(item, limit, preview)
+
+    def connection_status(self):
+        proxy = configured_proxy()
+        if self.is_public():
+            access = "public"
+        else:
+            access = "computer" if self.from_workspace_computer() else "lan"
+        links = []
+        if access == "computer" and self.server.lan:
+            for host in lan_ipv4_addresses()[:6]:
+                url = f"http://{host}:{self.server.server_port}/"
+                links.append({"url": url, "qr": wifi_qr(url)})
+        with self.server.connection_lock:
+            dependencies = workspace_dependencies(int(time.monotonic() // 8))
+        self.json_response({"version": APP_VERSION, "access": access, "lanEnabled": self.server.lan,
+                            "phoneLinks": links, "proxy": proxy_status(proxy), **dependencies})
 
     def selected_video(self, scan, index, variant):
         items = self.server.scans.get(scan)
@@ -3624,6 +3655,41 @@ def startup_proxy(value):
         return recover_fake_ip_proxy()
 
 
+@lru_cache(maxsize=24)
+def wifi_qr(url):
+    try:
+        import qrcode
+    except ImportError:
+        return ()
+    code = qrcode.QRCode(border=4, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    code.add_data(url)
+    code.make(fit=True)
+    return tuple("".join("1" if dark else "0" for dark in row) for row in code.get_matrix())
+
+
+def proxy_status(proxy):
+    if proxy is None:
+        return "direct"
+    try:
+        with socket.create_connection(("127.0.0.1", proxy.port), timeout=1):
+            return "reachable"
+    except OSError:
+        return "unreachable"
+
+
+def binary_version(executable, flag="--version"):
+    if not executable:
+        return None
+    options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    try:
+        result = subprocess.run([executable, flag], capture_output=True, check=True, timeout=4,
+                                text=True, errors="replace", **options)
+        match = re.search(r"\d+\.\d+(?:\.\d+)?", result.stdout.partition("\n")[0])
+        return match[0] if match else ""
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def extractor_versions():
     # Match providers.resolve(), which intentionally runs the worker with -E.
     import sys
@@ -3647,6 +3713,76 @@ print(json.dumps(versions))
         return json.loads(result.stdout)
     except (subprocess.SubprocessError, OSError, ValueError):
         return {"yt-dlp": None, "gallery-dl": None}
+
+
+@lru_cache(maxsize=1)
+def workspace_dependencies(_time_slot):
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        extractors = pool.submit(extractor_versions)
+        ffmpeg = pool.submit(binary_version, ffmpeg_executable(), "-version")
+        node = pool.submit(binary_version, shutil.which("node"))
+        deno = pool.submit(binary_version, shutil.which("deno"))
+        runtimes = {"node": node.result(), "deno": deno.result()}
+    return {"extractors": extractors.result(), "ffmpeg": ffmpeg.result(), "runtimes": runtimes,
+            "captionLanguages": [tag for tag in caption_translation.MODELS if caption_translation.installed(tag)]}
+
+
+def workspace_identity(lan, public_origin, proxy):
+    return {"workspace": WORKSPACE_ID, "version": APP_VERSION, "lan": lan,
+            "public": bool(public_origin), "proxyPort": proxy.port if proxy else None}
+
+
+def existing_workspace(ports, identity):
+    for port in ports:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.28)
+        try:
+            conn.request("GET", "/api/instance")
+            with conn.getresponse() as response:
+                if response.status == 200 and json.loads(response.read(1024)) == identity:
+                    return port
+        except (OSError, ValueError, RecursionError, http.client.HTTPException):
+            pass
+        finally:
+            conn.close()
+    return None
+
+
+def workspace_ports(preferred):
+    ports = tuple(range(preferred, min(65536, preferred + 4)))
+    try:
+        requested, actual = map(int, LAUNCH_PORT.read_text(encoding="ascii").split())
+        if requested == preferred and 1 <= actual <= 65535:
+            return tuple(dict.fromkeys((actual, *ports)))
+    except (OSError, ValueError):
+        pass
+    return ports
+
+
+def remember_workspace_port(preferred, actual):
+    pending = LAUNCH_PORT.with_name(LAUNCH_PORT.name + "." + secrets.token_hex(6))
+    try:
+        pending.write_text(f"{preferred} {actual}\n", encoding="ascii")
+        pending.replace(LAUNCH_PORT)
+    except OSError:
+        try:
+            pending.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def bind_workspace(address, ports, lan, public_origin, password):
+    for port in ports:
+        try:
+            return MediaServer((address, port), lan, public_origin, password)
+        except OSError as error:
+            if error.errno not in {errno.EADDRINUSE, errno.EACCES} and getattr(error, "winerror", None) not in (10013, 10048):
+                raise
+    return None
+
+
+def open_workspace(port):
+    import webbrowser
+    webbrowser.open(f"http://127.0.0.1:{port}/")
 
 
 def print_requirements_hint(versions):
@@ -3679,26 +3815,19 @@ def print_diagnostics(proxy, proxy_mode):
         if not executable:
             print(f"{name}: not found")
             continue
-        try:
-            result = subprocess.run([executable, flag], capture_output=True, check=True, timeout=4,
-                                    text=True, errors="replace")
-            match = re.search(r"\d+\.\d+(?:\.\d+)?", result.stdout.partition("\n")[0])
-            version = match[0] if match else "version unavailable"
-        except (OSError, subprocess.SubprocessError):
-            version = "cannot execute"
-        print(f"{name}: {version} ({executable})")
+        version = binary_version(executable, flag)
+        print(f"{name}: {version or ('cannot execute' if version is None else 'version unavailable')} ({executable})")
     if not binaries[0][1]:
         print("For merging and clipping, install FFmpeg or on Windows install requirements.txt.")
     print("YouTube JS support: Node 22+ or Deno 2.3+.")
     print(f"Outbound route: {proxy.url if proxy else 'direct'} (mode: {proxy_mode})")
     proxy_ready = True
     if proxy:
-        try:
-            with socket.create_connection(("127.0.0.1", proxy.port), timeout=1):
-                print("Local proxy port: reachable")
-        except OSError:
+        proxy_ready = proxy_status(proxy) == "reachable"
+        if proxy_ready:
+            print("Local proxy port: reachable")
+        else:
             print("Local proxy port: unreachable. Start the proxy or select its current HTTP port.")
-            proxy_ready = False
     print("LAN IPv4: " + (", ".join(lan_ipv4_addresses()) or "no private LAN address detected"))
     return all(versions.values()) and proxy_ready
 
@@ -3743,14 +3872,24 @@ def main():
                 parts.path or parts.query or parts.fragment or not password):
             parser.error("--public-origin requires an HTTPS origin and PAGE_MEDIA_PASSWORD")
     address = "0.0.0.0" if args.lan else "127.0.0.1"
-    try:
-        server = MediaServer((address, args.port), args.lan, public_origin, password)
-    except OSError as error:
-        if error.errno == errno.EADDRINUSE or getattr(error, "winerror", None) in (10013, 10048):
-            parser.exit(1, f"Port {args.port} is unavailable. Stop the previous server with Ctrl+C "
-                           "or choose another --port.\n")
-        raise
+    ports = (args.port,)
+    launcher = args.open and args.port and not public_origin
+    if launcher:
+        # Keep an existing compatible workspace and its downloads when opened again.
+        existing = existing_workspace(workspace_ports(args.port), workspace_identity(args.lan, public_origin, proxy))
+        if existing is not None:
+            remember_workspace_port(args.port, existing)
+            print(f"Using the running workspace: http://127.0.0.1:{existing}/", flush=True)
+            open_workspace(existing)
+            return
+        ports = (*range(args.port, min(65536, args.port + 4)), 0)
+    server = bind_workspace(address, ports, args.lan, public_origin, password)
+    if server is None:
+        parser.exit(1, f"Port {args.port} is unavailable. Stop the previous server with Ctrl+C "
+                       "or choose another --port.\n")
     with server:
+        if launcher:
+            remember_workspace_port(args.port, server.server_port)
         print(f"Page Media Saver: http://127.0.0.1:{server.server_port}", flush=True)
         print(f"Version: {APP_VERSION}", flush=True)
         print(f"Outbound route: {proxy.url if proxy else 'direct'}", flush=True)
@@ -3765,9 +3904,7 @@ def main():
         if public_origin:
             print(f"Reverse proxy: {public_origin}", flush=True)
         if args.open:
-            import webbrowser
-            print_requirements_hint(extractor_versions())
-            threading.Thread(target=webbrowser.open, args=(f"http://127.0.0.1:{server.server_port}/",),
+            threading.Thread(target=open_workspace, args=(server.server_port,),
                              daemon=True).start()
         try:
             server.serve_forever()

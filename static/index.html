@@ -12,6 +12,7 @@
   <script src="/caption-tools.js" defer></script>
   <script src="/clip-captions.js" defer></script>
   <script src="/device-tools.js" defer></script>
+  <script src="/connection.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#heading"><span class="zh">跳到工作区</span><span class="en" lang="en">Skip to workspace</span></a>
@@ -28,6 +29,44 @@
   </header>
   <main class="layout">
     <h1 id="heading" tabindex="-1"><span class="zh">素材工作台</span><span class="en" lang="en">Media workspace</span></h1>
+    <details class="connection-panel" id="connection" hidden>
+      <summary>
+        <span class="connection-heading"><span class="zh">手机连接与状态</span><span class="en" lang="en">Phone &amp; service status</span></span>
+        <span class="connection-summary" id="connection-summary" role="status"></span>
+      </summary>
+      <div class="connection-body">
+        <section class="connection-phone" aria-labelledby="connection-phone-title">
+          <h2 id="connection-phone-title"><span class="zh">手机扫码</span><span class="en" lang="en">Open on your phone</span></h2>
+          <p class="hint" id="connection-phone-help" role="status"></p>
+          <div class="connection-pair" id="connection-pair" hidden>
+            <canvas id="connection-qr" class="connection-qr" aria-hidden="true" width="198" height="198" hidden></canvas>
+            <div class="connection-address">
+              <label id="connection-host-label" for="connection-host" hidden>
+                <span class="zh">连接地址</span><span class="en" lang="en">Connection address</span>
+                <select id="connection-host"></select>
+              </label>
+              <input id="connection-url" type="text" readonly aria-label="手机访问地址">
+              <button id="connection-copy" class="quiet" type="button" data-text="connectionCopy">复制地址</button>
+              <p class="hint" id="connection-copy-status" role="status"></p>
+            </div>
+          </div>
+        </section>
+        <section class="connection-dependencies" aria-labelledby="connection-service-title">
+          <div class="connection-service-head">
+            <h2 id="connection-service-title"><span class="zh">下载服务</span><span class="en" lang="en">Download service</span></h2>
+            <button id="connection-refresh" class="quiet" type="button" data-text="connectionRefresh">重新检查</button>
+          </div>
+          <p class="status" id="connection-check-status" role="status"></p>
+          <dl id="connection-checks" class="connection-checks" hidden>
+            <dt><span class="zh">出网方式</span><span class="en" lang="en">Network route</span></dt><dd id="connection-proxy"></dd>
+            <dt><span class="zh">站点解析</span><span class="en" lang="en">Site extractors</span></dt><dd id="connection-extractors"></dd>
+            <dt>FFmpeg</dt><dd id="connection-ffmpeg"></dd>
+            <dt>YouTube JavaScript</dt><dd id="connection-js"></dd>
+            <dt><span class="zh">本机字幕翻译</span><span class="en" lang="en">Local subtitle translation</span></dt><dd id="connection-captions"></dd>
+          </dl>
+        </section>
+      </div>
+    </details>
     <div class="source-grid" id="sources">
       <section class="start" aria-labelledby="links-title">
         <div class="intake-title">

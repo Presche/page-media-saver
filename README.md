@@ -1,8 +1,11 @@
 # Page Media Saver · 原画质媒体下载器
 
-## v0.6 快速开始
+## v0.7 快速开始
 
-Windows 首次使用，在解压后的 `page-media-saver` 目录运行 `python -m pip install -r requirements.txt`，然后双击 `Start-Windows.cmd`。电脑浏览器会打开 8766 端口的下载器。保持启动窗口开启，手机连同一个 Wi-Fi，打开窗口列出的局域网地址。
+Windows 装好 Python 3.10 或更新版本后，双击 `Start-Windows.cmd`。启动器检查组件，有缺项时会在项目的 `.venv` 里安装，然后打开工作台。保持启动窗口开启。默认端口为 8766，若该端口正由其他服务或旧版本使用，会选可用端口。再次双击会打开同目录、同版本、同配置的运行实例。
+
+- **手机扫码**　电脑和手机连同一个 Wi-Fi，在工作台展开「手机连接与状态」，用手机相机扫二维码。有多个地址时可切换，或复制地址手动打开。站点解析和 FFmpeg 处理由电脑完成，手机可浏览并保存文件。
+- **查看服务状态**　「手机连接与状态」会显示实际连接方式、代理端口连通性、解析组件、FFmpeg、YouTube JavaScript 运行时和本机字幕语言包。调整电脑的网络后可点「重新检查」更新地址。
 
 - **边查边下**　一次粘贴最多 8 条链接。一个来源先返回，就可以预览、选画质或保存其文件。点「停止等待」后，已经出现的素材仍可下载。
 - **按字幕剪辑**　在视频卡片点「截取片段」→「按字幕找片段」，选择该视频的字幕语言，或从设备导入 UTF-8 的 SRT / WebVTT。搜索一句台词，点它即可定位画面并填入起止时间。微调选段后点「导出选段字幕 · VTT」可得到独立字幕文件，起点从片段零点计算。导入的字幕在浏览器内处理，单文件上限 2 MiB、2 万条。导出 MP4 或 M4A 片段需要 FFmpeg。
@@ -116,7 +119,7 @@ python3 app.py --public-origin https://media.example.com
 
 ## English
 
-On Windows, install the requirements once and open `Start-Windows.cmd`. The launcher opens port 8766 and prints an address for phones on the same Wi-Fi. Run `python app.py --doctor --proxy auto` to check which tools and network route this Python installation uses.
+On Windows, install Python 3.10 or later and open `Start-Windows.cmd`. The launcher checks dependencies, installs missing components in the project's `.venv`, and opens the workspace. It reuses a matching workspace or selects an available port when 8766 is occupied. Expand **Phone & service status** to scan the same-Wi-Fi QR code or check the network route, FFmpeg, and local subtitle packs. Run `python app.py --doctor --proxy auto` for command-line diagnostics.
 
 Search results appear as each site finishes. You can download the first file while other sites are still loading. Stop waiting to keep the results already shown. The home page lists measured outcomes by platform and media type. Its sample buttons add a short video or original image to the link box for a local check. For a diagnostic with timings, run `python check_download.py URL --kind video` while the service is running. It downloads a temporary file, validates its full contents with FFmpeg, and removes the test file. In a video’s clip editor, open **Find a clip by its captions**, select a matching track or import a local UTF-8 SRT/VTT, and click a cue to set the clip range. Save the selection as a separate VTT with timestamps relative to the clip.
 
