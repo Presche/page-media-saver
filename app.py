@@ -5,7 +5,7 @@ from base64 import b64encode
 from collections import OrderedDict, deque
 from concurrent.futures import CancelledError, FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from email.utils import collapse_rfc2231_value, parsedate_to_datetime
 import errno
 from functools import lru_cache
@@ -40,6 +40,9 @@ from public_network import (AddressBlocked, PROXY_ENV, ProxyError, configured_pr
 
 APP_VERSION = "0.5"
 MIB = 1024 * 1024
+LOCAL_CAPTION_LIMIT = 2 * MIB
+JSON_BODY_LIMIT = 96 * 1024
+PREPARE_PATH = re.compile(r"/api/prepare/([\w-]{22})/(\d{1,3})")
 HTML_LIMIT = 2 * MIB
 PREVIEW_LIMIT = 12 * MIB
 FILE_LIMIT = 8192 * MIB
@@ -681,6 +684,12 @@ class Track:
 
 
 @dataclass(frozen=True)
+class LocalSubtitle:
+    content: bytes = field(repr=False)
+    language: str = ""
+
+
+@dataclass(frozen=True)
 class Media:
     url: str
     kind: str
@@ -710,7 +719,7 @@ class Media:
     target_language: str = ""
     original_automatic: bool = False
     subtitle_urls: tuple = ()
-    embedded_subtitle: "Media | None" = None
+    embedded_subtitle: "Media | LocalSubtitle | None" = None
 
     def subtitle_format(self):
         return self.suffix if self.suffix in {"mp4", "mkv", "webm"} else "mkv"
@@ -2194,6 +2203,37 @@ SUBTITLE_DEMUXERS = {"text/vtt": "webvtt", "application/x-subrip": "srt"}
 SUBTITLE_CODECS = {"mp4": "mov_text", "mkv": "srt", "webm": "webvtt"}
 SUBTITLE_CUE = re.compile(rb"(?m)^[ \t]*(?:\d{1,7}:)?\d{1,2}:\d{2}[.,]\d{1,3}[ \t]*-->[ \t]*"
                           rb"(?:\d{1,7}:)?\d{1,2}:\d{2}[.,]\d{1,3}")
+LOCAL_SUBTITLE_TIME = rb"\d{2,7}:[0-5]\d:[0-5]\d\.\d{3}"
+LOCAL_SUBTITLE_TIMING = re.compile(rb"(" + LOCAL_SUBTITLE_TIME + rb") --> (" + LOCAL_SUBTITLE_TIME + rb")")
+
+
+def local_subtitle(value):
+    if not isinstance(value, str):
+        raise AppError("captionInvalid")
+    if len(value) > LOCAL_CAPTION_LIMIT:
+        raise AppError("captionTooLarge", 413)
+    try:
+        data = value.encode("utf-8")
+    except UnicodeError:
+        raise AppError("captionInvalid") from None
+    if len(data) > LOCAL_CAPTION_LIMIT:
+        raise AppError("captionTooLarge", 413)
+    header = b"WEBVTT\n\n"
+    if not data.startswith(header) or re.search(rb"[\x00-\x08\x0b-\x1f\x7f]", data):
+        raise AppError("captionInvalid")
+    # Accept only the plain-text cues serialized by the browser, with no WebVTT metadata blocks.
+    cues = data[len(header):].rstrip(b"\n").split(b"\n\n", 20000)
+    if len(cues) > 20000:
+        raise AppError("captionTooLarge", 413)
+    for cue in cues:
+        timing, _, text = cue.partition(b"\n")
+        match = LOCAL_SUBTITLE_TIMING.fullmatch(timing)
+        if not match or not text.strip() or b"<" in text or b">" in text:
+            raise AppError("captionInvalid")
+        start, end = (tuple(map(int, re.split(rb"[:.]", stamp))) for stamp in match.groups())
+        if start >= end:
+            raise AppError("captionInvalid")
+    return LocalSubtitle(data)
 
 
 def ffmpeg_executable():
@@ -2271,6 +2311,12 @@ def run_ffmpeg(command, timeout, transfer):
 
 
 def mux_subtitle_source(subtitle, path, limit, transfer):
+    if isinstance(subtitle, LocalSubtitle):
+        size = len(subtitle.content)
+        if size > limit:
+            raise AppError("too_large", 413, limit // MIB)
+        path.write_bytes(subtitle.content)
+        return "webvtt", size
     # Reject an empty or mistyped subtitle before spending time on the video.
     with media_file(subtitle, limit, transfer=transfer) as (_, mime, size, stream):
         demuxer = SUBTITLE_DEMUXERS.get(mime)
@@ -2793,16 +2839,19 @@ class MediaHandler(BaseHTTPRequestHandler):
             raise AppError("invalid_host", 403)
         if self.headers.get_content_type() != "application/json":
             raise AppError("invalid_input")
+        path = urlsplit(self.path).path
+        prepare = PREPARE_PATH.fullmatch(path)
+        # The browser's JSON string can escape every byte of a canonical VTT at most twice.
+        body_limit = 2 * LOCAL_CAPTION_LIMIT + JSON_BODY_LIMIT if prepare else JSON_BODY_LIMIT
         size = self.headers.get("Content-Length", "")
-        if not re.fullmatch(r"\d{1,6}", size) or not 0 < int(size) <= 96 * 1024:
+        if not re.fullmatch(r"\d{1,7}" if prepare else r"\d{1,6}", size) or not 0 < int(size) <= body_limit:
             raise AppError("invalid_input")
         try:
             data = json.loads(self.rfile.read(int(size)))
         except (ValueError, UnicodeError, RecursionError):
             raise AppError("invalid_input") from None
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or (int(size) > JSON_BODY_LIMIT and "localCaption" not in data):
             raise AppError("invalid_input")
-        path = urlsplit(self.path).path
         clip = re.fullmatch(r"/api/clip/([\w-]{22})", path)
         if clip:
             start, end, mode = clip_range(data)
@@ -2822,7 +2871,6 @@ class MediaHandler(BaseHTTPRequestHandler):
             finally:
                 self.server.clips.release()
             return
-        prepare = re.fullmatch(r"/api/prepare/([\w-]{22})/(\d{1,3})", path)
         if prepare:
             items = self.server.scans.get(prepare[1], hold_seconds=MEDIA_TIME_LIMIT + 45 * 60)
             index, variant = int(prepare[2]), data.get("format", 0)
@@ -2830,7 +2878,14 @@ class MediaHandler(BaseHTTPRequestHandler):
                 raise AppError("invalid_selection")
             subtitle = data.get("subtitle")
             selection = select_download(items, index, variant, subtitle)
-            key = self.server.prepared.start(selection, (prepare[1], index, variant, subtitle))
+            subtitle_key = subtitle
+            if "localCaption" in data:
+                if "subtitle" in data or selection.kind != "video":
+                    raise AppError("invalid_selection")
+                imported = local_subtitle(data["localCaption"])
+                selection = replace(selection, embedded_subtitle=imported)
+                subtitle_key = hashlib.sha256(imported.content).digest()
+            key = self.server.prepared.start(selection, (prepare[1], index, variant, subtitle_key))
             self.json_response({"ticket": f"/api/prepared/{key}"}, 202)
             return
         release = re.fullmatch(r"/api/prepared/([\w-]{22})", path)
@@ -2855,7 +2910,7 @@ class MediaHandler(BaseHTTPRequestHandler):
                 options = {
                     "maxBatch": MAX_BATCH, "ffmpeg": bool(ffmpeg_executable()),
                     "version": APP_VERSION, "folderProgress": True, "preparedDownloads": True, "sharedPreparations": True,
-                    "audioTracks": True, "clipExport": True, "embeddedSubtitles": True,
+                    "audioTracks": True, "clipExport": True, "embeddedSubtitles": True, "localCaptionImport": True,
                     "networkRoute": "proxy" if configured_proxy() else "direct",
                 }
                 if data.get("stream") is True:
@@ -2882,7 +2937,7 @@ class MediaHandler(BaseHTTPRequestHandler):
                 "host": urlsplit(final).hostname,
                 "total": total,
                 "items": display_items(items),
-                "maxBatch": MAX_BATCH, "embeddedSubtitles": True,
+                "maxBatch": MAX_BATCH, "embeddedSubtitles": True, "localCaptionImport": True,
             })
             return
         match = re.fullmatch(r"/api/archive/([\w-]{22})", path)

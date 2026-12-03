@@ -21,8 +21,11 @@ const strings = {
     sourceRetryAfter: seconds => `来源返回的重试间隔为 ${seconds} 秒。`,
     sourceRateLimit: media => media ? `来源限制了${media}请求（HTTP 429）。` : "来源暂时限制了请求（HTTP 429）。",
     sourceCaptionFallback: "可改用原始字幕，或选择「不合并字幕」。",
-    downloadOriginalCaptions: name => `改用${name}下载`,
+    downloadOriginalCaptions: name => `改用${name}原始字幕下载`,
     downloadWithoutCaptions: "仅下载视频和原声",
+    downloadWithLocalCaptions: "导入本机字幕（SRT / VTT）",
+    captionInvalid: "请选择含有效时间轴的 UTF-8 SRT 或 VTT 字幕。",
+    captionTooLarge: "字幕超过 2 MiB 或条数限制。",
     sourceRateRetrying: ({retryAfter, sourceStage}) => t("sourceRateLimit", sourceStageLabel(sourceStage)) +
       (retryAfter > 0 ? `将在 ${retryAfter} 秒后自动重试。` : "正在等待自动重试。"),
     folderRateLimited: (index, count, progress) => t("sourceRateRetrying", progress),
@@ -244,8 +247,11 @@ const strings = {
     sourceRetryAfter: seconds => `The source returned a retry interval of ${seconds} seconds.`,
     sourceRateLimit: media => media ? `The source rate-limited requests for ${media.toLowerCase()} (HTTP 429).` : "The source temporarily rate-limited requests (HTTP 429).",
     sourceCaptionFallback: "You can select an original caption track or choose No embedded subtitles.",
-    downloadOriginalCaptions: name => `Download with ${name}`,
+    downloadOriginalCaptions: name => `Download with original ${name} captions`,
     downloadWithoutCaptions: "Download video and audio only",
+    downloadWithLocalCaptions: "Use a local subtitle file (SRT / VTT)",
+    captionInvalid: "Choose a UTF-8 SRT or VTT subtitle file with valid timings.",
+    captionTooLarge: "The subtitle file exceeds 2 MiB or the cue limit.",
     sourceRateRetrying: ({retryAfter, sourceStage}) => t("sourceRateLimit", sourceStageLabel(sourceStage)) +
       (retryAfter > 0 ? ` Retrying automatically in ${retryAfter} seconds.` : " Waiting to retry automatically."),
     folderRateLimited: (index, count, progress) => t("sourceRateRetrying", progress),
@@ -1632,13 +1638,14 @@ const nativeProgress = {
 const browserFiles = new Map();
 const browserQueue = [];
 let activeBrowserFiles = 0;
+let localCaptionJob = 0;
 
-async function prepareDownload(url, signal, report, subtitle) {
+async function prepareDownload(url, signal, report, subtitle, localCaption) {
   const source = new URL(url, location.href);
-  const response = await request(source.pathname.replace("/api/file/", "/api/prepare/"), {
-    format: Number(source.searchParams.get("format") || 0),
-    ...(Number.isInteger(subtitle) ? {subtitle} : {}),
-  });
+  const body = {format: Number(source.searchParams.get("format") || 0)};
+  if (localCaption) body.localCaption = localCaption;
+  else if (Number.isInteger(subtitle)) body.subtitle = subtitle;
+  const response = await request(source.pathname.replace("/api/file/", "/api/prepare/"), body);
   const { ticket } = await response.json();
   let cleanup;
   const release = () => cleanup ??= fetch(ticket, {
@@ -1683,12 +1690,11 @@ function snapshotExports(files) {
   const format = typeof selectedImageFormat === "function" ? selectedImageFormat() : "original";
   return files.map((file, index) => {
     const subtitle = selectedSubtitle(file.item, file.index);
-    const tracks = Number.isInteger(subtitle) ? results.items.filter(track => track.kind === "subtitle"
-      && file.item.subtitleIds.includes(track.id)) : [];
-    const chosen = tracks.find(track => track.id === subtitle);
-    const originalSubtitle = chosen?.translated && (tracks.find(track => track.originalAutomatic && !track.translated)
-      || tracks.find(track => !track.automatic && !track.translated));
+    const originals = Number.isInteger(subtitle) ? results.items.filter(track => track.kind === "subtitle"
+      && track.id !== subtitle && !track.translated && file.item.subtitleIds.includes(track.id)) : [];
+    const originalSubtitle = originals.find(track => track.originalAutomatic) || originals.find(track => !track.automatic);
     return { ...file, rules, ordinal: index + 1, subtitle, originalSubtitle,
+      localCaptionImport: results?.localCaptionImport === true,
       imageFormat: file.item.kind === "image" ? format : "original" };
   });
 }
@@ -1697,11 +1703,12 @@ function exportPath(file, original) {
   return file.rules ? ExportRules.output(file.rules, file.item, file.ordinal, original) : {name: original, folder: ""};
 }
 
-function downloadJobLabel({item, index, subtitle}) {
+function downloadJobLabel({item, index, subtitle, localCaption}) {
   const format = item.kind === "video" && itemFormats(item)[index];
   if (!format) return item.name;
   const quality = format.height ? `${format.height}p` : "";
-  const container = Number.isInteger(subtitle) && format.subtitleFormat ? format.subtitleFormat : format.format;
+  const container = (Number.isInteger(subtitle) || localCaption) && format.subtitleFormat
+    ? format.subtitleFormat : format.format;
   return [quality, container, item.name].filter(Boolean).join(" · ");
 }
 
@@ -1749,7 +1756,7 @@ async function prepareExport(file, signal, report) {
       return { url, name: output.name, size: output.blob.size, local: true,
         release: async () => URL.revokeObjectURL(url) };
     }
-    return await prepareDownload(file.url, signal, report, file.subtitle);
+    return await prepareDownload(file.url, signal, report, file.subtitle, file.localCaption);
   } catch (issue) {
     signal.throwIfAborted();
     throw {error: issue?.error || "requestError", detail: issue?.detail, retryAfter: issue?.retryAfter,
@@ -1761,6 +1768,47 @@ const browserExportLeases = new Set();
 function clearBrowserExports() {
   for (const release of browserExportLeases) release().catch(() => {});
   browserExportLeases.clear();
+}
+
+async function readLocalCaption(file) {
+  const maxBytes = 2 * 1024 * 1024;
+  if (file.size > maxBytes) throw {error: "captionTooLarge"};
+  if (!/\.(srt|vtt)$/i.test(file.name)) throw {error: "captionInvalid"};
+  const raw = new TextDecoder("utf-8", {fatal: true}).decode(await file.arrayBuffer());
+  const cues = CaptionTools.parse(raw);
+  if (!cues.length) throw {error: "captionInvalid"};
+  const end = cues.reduce((last, cue) => Math.max(last, cue.endMs), 0);
+  const vtt = CaptionTools.sliceVtt(cues, 0, end);
+  if (new TextEncoder().encode(vtt).byteLength > maxBytes) throw {error: "captionTooLarge"};
+  return vtt;
+}
+
+function addLocalCaptionAction(job) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".srt,.vtt";
+  input.hidden = true;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "quiet";
+  button.dataset.text = "downloadWithLocalCaptions";
+  button.textContent = t(button.dataset.text);
+  button.addEventListener("click", () => input.click());
+  input.addEventListener("change", async () => {
+    const file = input.files[0];
+    input.value = "";
+    if (!file) return;
+    button.disabled = true;
+    try {
+      const localCaption = await readLocalCaption(file);
+      if (job.row.isConnected) queueBrowserDownloads([{ ...job, subtitle: undefined, localCaption }]);
+    } catch (error) {
+      showError(job.message, {error: error?.error || "captionInvalid"});
+    } finally {
+      button.disabled = false;
+    }
+  });
+  job.row.append(" ", button, input);
 }
 
 function addCaptionDownloadActions(job, error) {
@@ -1781,6 +1829,7 @@ function addCaptionDownloadActions(job, error) {
     addAction(t("downloadOriginalCaptions", captionOptionLabel(job.originalSubtitle)), job.originalSubtitle.id);
   }
   addAction(t("downloadWithoutCaptions"), undefined);
+  if (job.localCaptionImport && typeof CaptionTools !== "undefined") addLocalCaptionAction(job);
 }
 
 async function saveBrowserFile(job) {
@@ -1847,7 +1896,8 @@ function queueBrowserDownloads(files) {
   }
   for (const file of files) {
     const { url } = file;
-    const key = `${url}#${file.subtitle ?? ""}`;
+    const captionKey = file.localCaption ? `local-caption-${++localCaptionJob}` : file.subtitle ?? "";
+    const key = `${url}#${captionKey}`;
     if (browserFiles.has(key)) continue;
     const row = document.createElement("p");
     row.className = "status";
